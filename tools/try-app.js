@@ -26,7 +26,7 @@ const FIRST_PAGE = 'Everything stays on this computer';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'vitalpulse-try-'));
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const run = (program, ...options) => execFileSync(program, options, { encoding: 'utf8' });
+const run = (program, ...options) => execFileSync(program, options, { encoding: 'utf8', timeout: 5 * 60000 });
 const attempt = (work) => { try { return work(); } catch { return ''; } };
 
 const results = [];
@@ -154,7 +154,7 @@ const LOGIN_FILE = MAC
 async function openLikeAtLogin() {
     const session = MAC && `gui/${process.getuid()}`;
     if (MAC) run('launchctl', 'bootstrap', session, LOGIN_FILE);
-    else run('gio', 'launch', LOGIN_FILE);
+    else execFileSync('gio', ['launch', LOGIN_FILE], { stdio: 'ignore', timeout: 60000 }); // with an output, this would wait until the app ends
     await wait(8000);
     const running = attempt(() => run('pgrep', '-ifl', 'vitalpulse.* --hidden'));
     attempt(() => (MAC ? run('launchctl', 'bootout', `${session}/com.vitalpulse.app`) : run('pkill', '-if', 'vitalpulse.* --hidden')));
