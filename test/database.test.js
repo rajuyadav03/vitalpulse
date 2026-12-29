@@ -104,3 +104,45 @@ test('settings are saved over the defaults, and the export has no API key', () =
     db.setValue('apiKey', null);
     assert.equal(db.getValue('apiKey'), null);
 });
+
+test('how the day felt is saved, changed and exported', () => {
+    db.init(folder());
+    assert.deepEqual(db.getCheckin(), { mood: null, hurts: [], answered: false });
+    db.saveCheckin({ mood: 4 });
+    db.saveCheckin({ hurts: ['neck', 'eyes'] });
+    db.saveCheckin({ mood: 2 });
+    const day = db.getDay();
+    assert.deepEqual([day.mood, day.hurts, day.hasData], [2, ['neck', 'eyes'], true]);
+    db.saveCheckin({ hurts: [] });
+    assert.deepEqual(db.getDay().hurts, []);
+    assert.ok(db.getActiveDays().includes(dayKey()));
+    assert.deepEqual(db.exportAll().dayAnswers, [{ date: dayKey(), mood: 2, hurts: [] }]);
+    db.deleteAllData();
+    assert.equal(db.getCheckin().answered, false);
+});
+
+test('a goal for tomorrow stays out of today', () => {
+    db.init(folder());
+    const tomorrow = addDays(dayKey(), 1);
+    db.addGoal('Call the bank', 'med', tomorrow);
+    assert.deepEqual(db.getGoals(), []);
+    assert.deepEqual(db.getLaterGoals().map((g) => g.text), ['Call the bank']);
+    assert.deepEqual(db.getGoals(tomorrow).map((g) => g.text), ['Call the bank']);
+});
+
+test('a version 2.0 database opens and gets the new parts', () => {
+    const dir = folder();
+    db.init(dir);
+    db.saveProfile({ name: 'Asha' });
+    db.setValue('settings', { eyeEvery: 30, sound: false });
+    db.addBreak('eye', true);
+    db.close();
+    const old = new Database(path.join(dir, 'vitalpulse.db'));
+    old.exec('DROP TABLE checkins');
+    old.close();
+    db.init(dir);
+    assert.equal(db.getSettings().eyeEvery, 30);
+    assert.deepEqual([db.getSettings().waitInCalls, db.getSettings().areas], [true, []]);
+    db.saveCheckin({ mood: 5 });
+    assert.deepEqual([db.getDay().mood, db.getDay().breaksDone], [5, 1]);
+});

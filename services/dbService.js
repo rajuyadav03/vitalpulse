@@ -80,6 +80,9 @@ function upgrade(version) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, start_minute INTEGER NOT NULL,
       minutes INTEGER NOT NULL, planned INTEGER NOT NULL, label TEXT, completed INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS checkins (
+      date TEXT PRIMARY KEY, mood INTEGER, hurts TEXT NOT NULL DEFAULT '[]'
+    );
     CREATE INDEX IF NOT EXISTS habit_logs_date ON habit_logs (date);
     CREATE INDEX IF NOT EXISTS breaks_date ON breaks (date);
     CREATE INDEX IF NOT EXISTS focus_date ON focus_sessions (date);
@@ -167,14 +170,17 @@ function getGoals(day = dayKey()) {
     `).all({ day });
 }
 
-function addGoal(text, priority = 'med') {
-    const info = db.prepare('INSERT INTO goals (text, date, completed, priority) VALUES (?, ?, 0, ?)').run(text, dayKey(), priority);
+function addGoal(text, priority = 'med', day = dayKey()) {
+    const info = db.prepare('INSERT INTO goals (text, date, completed, priority) VALUES (?, ?, 0, ?)').run(text, day, priority);
     return db.prepare('SELECT * FROM goals WHERE id = ?').get(info.lastInsertRowid);
 }
 
 function setGoalDone(id, done) {
     db.prepare('UPDATE goals SET completed = ?, completed_on = ? WHERE id = ?').run(done ? 1 : 0, done ? dayKey() : null, id);
 }
+
+/** Goals that were already written down for a later day. */
+const getLaterGoals = (day = dayKey()) => db.prepare('SELECT * FROM goals WHERE completed = 0 AND date > ? ORDER BY date, id').all(day);
 
 const deleteGoal = (id) => db.prepare('DELETE FROM goals WHERE id = ?').run(id);
 const getAllGoals = () => db.prepare('SELECT * FROM goals ORDER BY date DESC, id DESC').all();
@@ -236,6 +242,21 @@ function saveReminder({ id, name, start_time, repeat, notes, active }) {
 const deleteReminder = (id) => db.prepare('DELETE FROM custom_reminders WHERE id = ?').run(id);
 const logCheckin = (type, name, response) => db.prepare('INSERT INTO checkin_logs (reminder_type, reminder_name, response) VALUES (?, ?, ?)').run(type, name || null, response);
 
+/* ─────────── How the day felt ─────────── */
+
+/** Mood is 1 (bad) to 5 (great). `hurts` is a list of areas. Only the parts you give are changed. */
+function saveCheckin({ mood, hurts }, day = dayKey()) {
+    db.prepare(`
+      INSERT INTO checkins (date, mood, hurts) VALUES (@day, @mood, COALESCE(@hurts, '[]'))
+      ON CONFLICT (date) DO UPDATE SET mood = COALESCE(@mood, mood), hurts = COALESCE(@hurts, hurts)
+    `).run({ day, mood: mood ?? null, hurts: hurts ? JSON.stringify(hurts) : null });
+}
+
+function getCheckin(day = dayKey()) {
+    const row = db.prepare('SELECT mood, hurts FROM checkins WHERE date = ?').get(day);
+    return { mood: row?.mood ?? null, hurts: row ? JSON.parse(row.hurts) : [], answered: Boolean(row) };
+}
+
 /* ─────────── Screen time, breaks and focus ─────────── */
 
 const minuteOf = (date) => date.getHours() * 60 + date.getMinutes();
@@ -267,11 +288,15 @@ function getDay(day = dayKey()) {
     const breaks = db.prepare('SELECT minute, kind, done FROM breaks WHERE date = ? ORDER BY minute, id').all(day);
     const focus = db.prepare('SELECT start_minute, minutes, planned, label, completed FROM focus_sessions WHERE date = ? ORDER BY start_minute, id').all(day);
     const score = calculate(habits, getTargets(), goals);
+    const { mood, hurts, answered } = getCheckin(day);
     return {
         day,
         habits,
         score: score.total,
         scoreMessage: score.message,
+        scoreParts: score.parts,
+        mood,
+        hurts,
         goalsDone: goals.completed,
         screen,
         screenSeconds: Math.round(screen.reduce((sum, s) => sum + s.seconds, 0)),
@@ -280,7 +305,7 @@ function getDay(day = dayKey()) {
         breaksSkipped: breaks.filter((b) => !b.done).length,
         focus,
         focusMinutes: focus.reduce((sum, f) => sum + f.minutes, 0),
-        hasData: Boolean(HABITS.some((h) => habits[h] > 0) || goals.completed || screen.length || breaks.length || focus.length),
+        hasData: Boolean(answered || HABITS.some((h) => habits[h] > 0) || goals.completed || screen.length || breaks.length || focus.length),
     };
 }
 
@@ -292,7 +317,7 @@ function getDays(first, count) {
 function getActiveDays() {
     return db.prepare(`
       SELECT date FROM habit_logs WHERE value > 0 UNION SELECT completed_on FROM goals WHERE completed_on IS NOT NULL
-      UNION SELECT date FROM breaks WHERE done = 1 UNION SELECT date FROM focus_sessions
+      UNION SELECT date FROM breaks WHERE done = 1 UNION SELECT date FROM focus_sessions UNION SELECT date FROM checkins
     `).all().map((row) => row.date);
 }
 
@@ -313,12 +338,13 @@ function exportAll() {
         screenTime: all('screen_time'),
         breaks: all('breaks'),
         focusSessions: all('focus_sessions'),
+        dayAnswers: db.prepare('SELECT date, mood, hurts FROM checkins ORDER BY date').all().map((row) => ({ ...row, hurts: JSON.parse(row.hurts) })),
     };
 }
 
 function deleteAllData() {
     db.transaction(() => {
-        for (const table of ['profile', 'routine', 'goals', 'habit_logs', 'custom_reminders', 'checkin_logs', 'habit_targets', 'settings', 'screen_time', 'breaks', 'focus_sessions']) {
+        for (const table of ['profile', 'routine', 'goals', 'habit_logs', 'custom_reminders', 'checkin_logs', 'habit_targets', 'settings', 'screen_time', 'breaks', 'focus_sessions', 'checkins']) {
             db.prepare(`DELETE FROM ${table}`).run();
         }
         addDefaultTargets();
@@ -332,9 +358,10 @@ module.exports = {
     HABITS, init, close,
     getValue, setValue, getSettings, saveSettings,
     getProfile, saveProfile, getRoutine, saveRoutine,
-    getGoals, addGoal, setGoalDone, deleteGoal, getAllGoals,
+    getGoals, getLaterGoals, addGoal, setGoalDone, deleteGoal, getAllGoals,
     getHabits, addHabit, removeHabit, setSleep, getTargets, setTarget, getAllHabitLogs,
     getReminders, saveReminder, deleteReminder, logCheckin,
+    saveCheckin, getCheckin,
     addScreenTime, addBreak, addFocus,
     getDay, getDays, getActiveDays,
     exportAll, deleteAllData,

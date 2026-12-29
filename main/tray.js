@@ -2,14 +2,14 @@
  * tray.js — The small icon near the clock, for quick actions without opening the app.
  */
 
-const { Tray, Menu, nativeImage } = require('electron');
+const { Tray, Menu } = require('electron');
 const path = require('path');
 
+// The Windows file holds every size. A Mac paints a "Template" picture in the colour of its menu bar.
+const PICTURE = { win32: 'icon.ico', darwin: 'trayTemplate.png' }[process.platform] || 'tray.png';
+
 function createTray({ core, open, quit }) {
-    const source = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'tray-icon.png'));
-    const icon = source.resize({ width: 16, height: 16, quality: 'best' });
-    icon.addRepresentation({ scaleFactor: 2, width: 32, height: 32, buffer: source.resize({ width: 32, height: 32, quality: 'best' }).toPNG() });
-    const tray = new Tray(icon);
+    const tray = new Tray(path.join(__dirname, '..', 'assets', PICTURE));
     tray.on('click', open);
 
     let shown = '';
@@ -28,6 +28,7 @@ function createTray({ core, open, quit }) {
                 { type: 'separator' },
                 { label: 'I drank a glass of water', click: act(() => core.db.addHabit('water')) },
                 { label: 'Take a break now', click: () => core.takeBreak('move') },
+                { label: 'Breathe for one minute', click: () => core.takeBreak('breathe') },
                 focus.state === 'idle'
                     ? { label: 'Start focus', click: act(() => core.focus.start({ minutes: core.getSettings().focusMinutes }, Date.now())) }
                     : { label: 'Stop focus', click: act(() => core.focus.stop(Date.now())) },
@@ -51,6 +52,7 @@ function createTray({ core, open, quit }) {
         const minutes = (seconds) => Math.max(1, Math.round(seconds / 60));
         if (focus.state !== 'idle') tray.setToolTip(`VitalPulse: ${minutes(focus.secondsLeft)} min of focus left`);
         else if (paused) tray.setToolTip('VitalPulse: breaks are paused');
+        else if (breaks.state === 'busy') tray.setToolTip(`VitalPulse: breaks wait until ${breaks.busy.reason === 'call' ? 'your call' : 'the full-screen app'} is over`);
         else if (breaks.inSeconds !== null) tray.setToolTip(`VitalPulse: next break in ${minutes(breaks.inSeconds)} min`);
         else tray.setToolTip('VitalPulse');
     }

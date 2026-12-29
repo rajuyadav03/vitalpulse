@@ -9,6 +9,9 @@ export function duration(seconds) {
     return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`;
 }
 
+/** 20 → "20 s", 120 → "2 min" */
+export const brief = (seconds) => (seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 6) / 10} min`);
+
 /** 754 → "12:34" */
 export const clock = (seconds) => `${pad(Math.floor(seconds / 60))}:${pad(Math.floor(seconds % 60))}`;
 

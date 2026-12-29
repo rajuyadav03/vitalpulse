@@ -3,7 +3,7 @@
  * Cards wait while you are away or paused, and are dropped when they are too old.
  */
 
-const TOO_OLD = 30 * 60000;
+const TOO_OLD = 30 * 60000; // a card can ask to be kept longer with `keepFor`
 
 class Notices {
     /** @param {{ show: Function, hide: Function }} view */
@@ -16,7 +16,7 @@ class Notices {
     }
 
     /**
-     * @param {Object} card - { type, title, body, seconds, onAction }
+     * @param {Object} card - { type, title, body, seconds, height, keepFor, onAction }
      *   onAction gets the name of the button, or 'timeout'.
      */
     push(card) {
@@ -39,6 +39,13 @@ class Notices {
         this._next();
     }
 
+    /** You are answering it now, so it does not close by itself any more. */
+    stay(id) {
+        if (!this.current || this.current.id !== id) return;
+        clearTimeout(this.timer);
+        this.current.seconds = 0;
+    }
+
     clear() {
         clearTimeout(this.timer);
         this.queue = [];
@@ -55,7 +62,7 @@ class Notices {
 
     _next() {
         if (this.current) return;
-        this.queue = this.queue.filter((card) => Date.now() - card.addedAt < TOO_OLD);
+        this.queue = this.queue.filter((card) => Date.now() - card.addedAt < (card.keepFor || TOO_OLD));
         // A card about a running break is always shown, everything else can wait.
         const index = this.queue.findIndex((card) => !this.held || card.urgent);
         if (index < 0) {

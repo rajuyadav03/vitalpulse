@@ -2,9 +2,13 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import '@fontsource-variable/instrument-sans';
 import './styles/app.css';
+import './styles/pages.css';
+import './styles/windows.css';
 import App from './App';
 import Notice from './pages/Notice';
 import Break from './pages/Break';
+import Hint from './pages/Hint';
+import Mini from './pages/Mini';
 
 class ErrorBoundary extends React.Component {
     state = { error: null };
@@ -36,13 +40,16 @@ function NoBridge() {
 }
 
 const route = window.location.hash.slice(1);
-let Page = App;
-if (!window.api) Page = NoBridge;
-else if (route === '/notice') Page = Notice;
-else if (route === '/break') Page = Break;
+const WINDOWS = {
+    '/notice': <Notice />,
+    '/break': <Break />,
+    '/hint-blink': <Hint kind="blink" />,
+    '/hint-posture': <Hint kind="posture" />,
+    '/mini': <Mini />,
+};
 
 ReactDOM.createRoot(document.getElementById('root')).render(
     <ErrorBoundary>
-        <Page />
+        {window.api ? WINDOWS[route] || <App /> : <NoBridge />}
     </ErrorBoundary>,
 );

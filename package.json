@@ -1,8 +1,10 @@
 {
   "name": "vitalpulse",
   "version": "2.0.0",
-  "description": "Break reminders, focus timer and daily habits for people who work at a computer. Private and offline.",
+  "description": "Break reminders, guided stretches and a focus timer for people who work at a computer. Private and offline.",
   "author": "rajuyadav03",
+  "license": "MIT",
+  "repository": "github:rajuyadav03/vitalpulse",
   "main": "main/main.js",
   "scripts": {
     "start": "concurrently \"npm run dev:renderer\" \"wait-on http://localhost:5173 && cross-env NODE_ENV=development electron .\"",
@@ -10,7 +12,8 @@
     "build:renderer": "cd renderer && npm run build",
     "build": "npm run build:renderer && electron-builder",
     "rebuild": "npx @electron/rebuild -f -w better-sqlite3",
-    "test": "node test/run.js"
+    "test": "node test/run.js",
+    "try": "node tools/try-app.js"
   },
   "build": {
     "appId": "com.vitalpulse.app",
@@ -22,31 +25,47 @@
       "main/**/*",
       "services/**/*",
       "assets/**/*",
-      "renderer/dist/**/*"
+      "!assets/icon-mac.png",
+      "renderer/dist/**/*",
+      "!node_modules/better-sqlite3/{deps,src}/**/*"
     ],
-    "mac": {
-      "category": "public.app-category.healthcare",
-      "target": "dmg"
-    },
+    "asarUnpack": "**/*.node",
+    "electronLanguages": [
+      "en-US",
+      "en"
+    ],
+    "afterPack": "tools/sign-mac.js",
     "win": {
       "target": [
-        "portable",
-        "nsis"
+        "nsis",
+        "portable"
       ],
-      "icon": "assets/icon.png"
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "VitalPulse-Setup.exe"
+    },
+    "portable": {
+      "artifactName": "VitalPulse-Portable.exe"
+    },
+    "mac": {
+      "category": "public.app-category.healthcare-fitness",
+      "icon": "assets/icon-mac.png",
+      "identity": null,
+      "target": {
+        "target": "dmg",
+        "arch": [
+          "arm64",
+          "x64"
+        ]
+      },
+      "artifactName": "VitalPulse-Mac-${arch}.dmg"
     },
     "linux": {
       "target": "AppImage",
-      "category": "Utility"
-    },
-    "portable": {
-      "artifactName": "VitalPulse-${version}-Portable.exe"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "runAfterFinish": false,
-      "artifactName": "VitalPulse-${version}-Setup.exe"
+      "category": "Utility",
+      "icon": "assets/icon.png",
+      "artifactName": "VitalPulse-Linux.AppImage"
     }
   },
   "dependencies": {
@@ -60,5 +79,8 @@
     "electron": "^28.3.3",
     "electron-builder": "^24.13.3",
     "wait-on": "^7.2.0"
+  },
+  "optionalDependencies": {
+    "koffi": "^3.6.0"
   }
 }

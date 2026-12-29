@@ -14,16 +14,56 @@ if (!app.isPackaged) {
 process.on('uncaughtException', (err) => console.error('Unexpected error:', err));
 process.on('unhandledRejection', (reason) => console.error('Unexpected error:', reason));
 
+const REST_AFTER = 5 * 60000; // a closed window gives its memory back after this time
+
 let mainWindow = null;
 let tray = null;
 let core = null;
+let restTimer = null;
 let isQuitting = false;
 
+function createWindow({ hidden = false } = {}) {
+    const win = require('./windows').createMainWindow({ hidden });
+    mainWindow = win;
+    core.setWindow(win);
+    win.on('close', (event) => {
+        if (isQuitting) return;
+        event.preventDefault();
+        win.hide();
+        restSoon();
+        if (!core.db.getValue('toldAboutTray')) {
+            core.db.setValue('toldAboutTray', true);
+            tray.balloon('VitalPulse is still running', 'Find it near the clock. Right-click the icon to quit.');
+        }
+    });
+    win.on('closed', () => {
+        if (mainWindow !== win) return;
+        mainWindow = null;
+        core.setWindow(null);
+    });
+    if (hidden) restSoon();
+}
+
 function openWindow() {
-    if (!mainWindow) return;
+    if (!core || isQuitting) return;
+    clearTimeout(restTimer);
+    if (!mainWindow) { createWindow(); return; }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
+}
+
+/**
+ * Near the clock the app needs no window. First it is only hidden, so it opens again at once.
+ * After some minutes it is closed for real: then VitalPulse needs only half of the memory.
+ */
+function restSoon() {
+    clearTimeout(restTimer);
+    restTimer = setTimeout(() => {
+        if (!mainWindow || mainWindow.isVisible() || mainWindow.isMinimized()) return;
+        if (core.needsWindow()) restSoon();
+        else mainWindow.destroy();
+    }, REST_AFTER);
 }
 
 function quit() {
@@ -33,7 +73,6 @@ function quit() {
 
 function start() {
     const db = require('../services/dbService');
-    const { createMainWindow } = require('./windows');
     const { createCore } = require('./core');
     const { registerIpc } = require('./ipc');
     const { createTray } = require('./tray');
@@ -49,24 +88,13 @@ function start() {
         return;
     }
 
-    core = createCore({ onChange: () => tray && tray.update() });
-    registerIpc(core, { quitting: quit });
+    core = createCore({ onChange: () => tray && tray.update(), wakeWindow: () => createWindow({ hidden: true }) });
+    registerIpc(core, { quitting: quit, open: openWindow });
     nativeTheme.themeSource = db.getSettings().theme;
 
-    const hidden = process.argv.includes('--hidden');
-    mainWindow = createMainWindow({ hidden, dark: nativeTheme.shouldUseDarkColors });
-    core.start(mainWindow, { hidden });
+    if (!process.argv.includes('--hidden')) createWindow();
+    core.start();
     tray = createTray({ core, open: openWindow, quit });
-
-    mainWindow.on('close', (event) => {
-        if (isQuitting) return;
-        event.preventDefault();
-        mainWindow.hide();
-        if (!db.getValue('toldAboutTray')) {
-            db.setValue('toldAboutTray', true);
-            tray.balloon('VitalPulse is still running', 'Find it near the clock. Right-click the icon to quit.');
-        }
-    });
 }
 
 if (!app.requestSingleInstanceLock()) {

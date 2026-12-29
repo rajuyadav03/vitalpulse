@@ -3,11 +3,13 @@
  * Each value from a page is checked here before it is used.
  */
 
-const { app, ipcMain, dialog, shell, BrowserWindow, clipboard } = require('electron');
+const { app, ipcMain, dialog, shell, BrowserWindow, clipboard, nativeImage } = require('electron');
 const fs = require('fs');
-const { isTime } = require('../services/dates');
+const { isTime, dayKey, addDays } = require('../services/dates');
 const { cleanPlan } = require('../services/plan');
 const { toCsv } = require('../services/csv');
+const { quickSetup } = require('../services/quickSetup');
+const { cleanSettings } = require('../services/settingsRules');
 const { isOwnPage } = require('./windows');
 
 const text = (value, max) => {
@@ -30,7 +32,7 @@ const number = (value, min, max) => {
 };
 
 const PROFILE = {
-    name: (v) => text(v, 60),
+    name: (v) => (typeof v === 'string' ? v.trim().slice(0, 60) : ''),
     age: (v) => (v === '' || v === null ? null : Math.round(number(v, 5, 120))),
     height_cm: (v) => (v === '' || v === null ? null : number(v, 50, 260)),
     weight_kg: (v) => (v === '' || v === null ? null : number(v, 15, 400)),
@@ -40,9 +42,18 @@ const PROFILE = {
     wake_time: (v) => (isTime(v) ? v : undefined),
     sleep_time: (v) => (isTime(v) ? v : undefined),
 };
+const HURTS = ['eyes', 'head', 'neck', 'shoulders', 'back', 'wrists'];
+const areasOf = (value) => cleanSettings({ areas: value }).areas || [];
+
+const MAX_PICTURE = 16 * 1024 * 1024;
+/** A picture made by the page itself. Anything else is refused. */
+const picture = (value) => {
+    if (typeof value !== 'string' || value.length > MAX_PICTURE || !value.startsWith('data:image/png;base64,')) throw new Error('The picture could not be made.');
+    return value;
+};
 const TARGET_LIMITS = { water: [1, 30], exercise: [1, 5], stretch: [1, 30], sleep: [4, 12] };
 
-function registerIpc(core, { quitting }) {
+function registerIpc(core, { quitting, open }) {
     const { db } = core;
 
     /** For requests that need to know which window they came from. */
@@ -68,6 +79,9 @@ function registerIpc(core, { quitting }) {
     handleWindow('app:maximize', (win) => (win.isMaximized() ? win.unmaximize() : win.maximize()));
     handleWindow('app:hide', (win) => win.close());
     handle('app:quit', () => quitting());
+    handle('app:open', () => open());
+    handle('app:checkUpdate', () => core.updates.check(true));
+    handle('app:openUpdate', () => core.updates.open());
 
     /* Profile and settings */
     const saveProfile = (patch) => {
@@ -79,10 +93,10 @@ function registerIpc(core, { quitting }) {
     };
     handle('profile:get', () => db.getProfile());
     change('profile:save', saveProfile);
-    handle('setup:finish', (profile, settings) => {
-        saveProfile({ ...profile });
-        if (!db.getRoutine()) db.saveRoutine(core.makeDefaultPlan());
-        core.saveSettings(settings);
+    handle('setup:preview', (areas) => quickSetup(areasOf(areas)).promises);
+    handle('setup:finish', (areas, startAtLogin) => {
+        saveProfile({ wake_time: '07:00', sleep_time: '23:00', work_type: 'desk', goal: 'stay_healthy', workout_level: 'beginner' });
+        core.finishSetup({ ...quickSetup(areasOf(areas)).settings, startAtLogin: startAtLogin === true });
     });
     handle('settings:get', () => core.getSettings());
     handle('settings:save', (patch) => core.saveSettings(patch));
@@ -96,11 +110,17 @@ function registerIpc(core, { quitting }) {
     change('habits:sleep', (hours) => db.setSleep(number(hours, 0, 16)));
     change('habits:target', (type, value) => db.setTarget(oneOf(type, db.HABITS), number(value, ...TARGET_LIMITS[type])));
     change('goals:add', (goal, priority) => db.addGoal(text(goal, 200), oneOf(priority, ['high', 'med', 'low'])));
+    change('goals:tomorrow', (goal) => db.addGoal(text(goal, 200), 'high', addDays(dayKey(), 1)));
     change('goals:done', (goal, done) => db.setGoalDone(id(goal), done === true));
     change('goals:delete', (goal) => db.deleteGoal(id(goal)));
 
+    change('checkin:save', (answer) => db.saveCheckin({
+        mood: answer?.mood === undefined ? undefined : Math.round(number(answer.mood, 1, 5)),
+        hurts: Array.isArray(answer?.hurts) ? HURTS.filter((area) => answer.hurts.includes(area)) : undefined,
+    }));
+
     /* Breaks and focus */
-    change('breaks:take', (kind) => core.takeBreak(oneOf(kind, ['eye', 'move'])));
+    change('breaks:take', (kind) => core.takeBreak(oneOf(kind, ['eye', 'move', 'breathe'])));
     change('breaks:pause', (minutes) => core.engine.pause(minutes ? number(minutes, 1, 1440) : 0, Date.now()));
     change('breaks:resume', () => core.engine.resume());
     change('focus:start', (minutes, label) => core.focus.start({
@@ -150,12 +170,14 @@ function registerIpc(core, { quitting }) {
     handle('insights:get', (offset) => core.getInsights(week(offset)));
     handle('insights:review', (offset) => core.reviewWithAi(week(offset)));
     handle('insights:copy', (summary) => clipboard.writeText(text(summary, 2000)));
+    handle('insights:copyPicture', (image) => clipboard.writeImage(nativeImage.createFromDataURL(picture(image))));
+    handleWindow('insights:savePicture', (win, image) => save(win, 'my-week.png', 'png', () => Buffer.from(picture(image).split(',')[1], 'base64')));
 
     /* Your data */
     const save = async (win, name, extension, content) => {
         const { canceled, filePath } = await dialog.showSaveDialog(win, { defaultPath: name, filters: [{ name: extension.toUpperCase(), extensions: [extension] }] });
         if (canceled) return null;
-        fs.writeFileSync(filePath, content(), 'utf8');
+        fs.writeFileSync(filePath, content());
         return filePath;
     };
     handleWindow('data:export', (win, type) => {
@@ -171,7 +193,7 @@ function registerIpc(core, { quitting }) {
 
     /* Corner card and break screen */
     handleWindow('overlay:get', (win) => core.overlay(win));
-    handleWindow('overlay:act', (win, card, action) => core.overlayAct(win, card, oneOf(action, ['done', 'start', 'snooze', 'skip'])));
+    handleWindow('overlay:act', (win, card, action) => core.overlayAct(win, card, oneOf(action, ['done', 'start', 'snooze', 'skip', 'stay'])));
 }
 
 module.exports = { registerIpc };

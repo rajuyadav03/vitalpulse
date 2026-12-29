@@ -130,3 +130,35 @@ test('streak counts back from today, or from yesterday when today is still empty
     assert.equal(streak(['2026-12-28'], '2026-12-30'), 0);
     assert.equal(streak([], '2026-12-30'), 0);
 });
+
+/* ─────────── What helps you ─────────── */
+
+const { whatHelps, painCount } = require('../services/insights');
+const helpDay = (mood, changes = {}) => ({ mood, hurts: [], screenSeconds: 0, breaksDone: 0, breaksSkipped: 0, ...changes, habits: { water: 0, exercise: 0, stretch: 0, sleep: 0, ...changes.habits } });
+const helpTargets = { water: 8, exercise: 1, stretch: 4, sleep: 8 };
+
+test('what helps you stays quiet until there are enough answers', () => {
+    const days = Array.from({ length: 7 }, () => helpDay(4)).concat(Array.from({ length: 9 }, () => helpDay(null)));
+    assert.deepEqual(whatHelps(days, helpTargets), { missing: 3, found: [] });
+});
+
+test('what helps you finds a clear difference and ignores a small one', () => {
+    const good = Array.from({ length: 6 }, (_, i) => helpDay(4 + (i % 2), { habits: { sleep: 7.5, water: i % 2 ? 8 : 2 } }));
+    const hard = Array.from({ length: 6 }, (_, i) => helpDay(2 + (i % 2), { habits: { sleep: 5.5, water: i % 2 ? 8 : 2 } }));
+    const { found } = whatHelps([...good, ...hard], helpTargets);
+    assert.equal(found[0].id, 'sleep');
+    assert.deepEqual([found[0].better, found[0].worse, found[0].days, found[0].otherDays], [4.5, 2.5, 6, 6]);
+    assert.ok(found.length <= 3);
+
+    const same = Array.from({ length: 12 }, (_, i) => helpDay(3, { habits: { sleep: i % 2 ? 8 : 5 } }));
+    assert.deepEqual(whatHelps(same, helpTargets).found, []);
+});
+
+test('too few days on one side are not compared', () => {
+    const days = [...Array.from({ length: 9 }, () => helpDay(2, { habits: { sleep: 5 } })), ...Array.from({ length: 3 }, () => helpDay(5, { habits: { sleep: 8 } }))];
+    assert.deepEqual(whatHelps(days, helpTargets).found, []);
+});
+
+test('pain is counted, the most common first', () => {
+    assert.deepEqual(painCount([{ hurts: ['neck'] }, { hurts: ['eyes', 'neck'] }, { hurts: [] }]), [{ area: 'neck', times: 2 }, { area: 'eyes', times: 1 }]);
+});

@@ -1,29 +1,35 @@
 import { useEffect, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
 
-export function PageHead({ title, note, children }) {
+/** A page: a title over the scenery, and a sheet with the content that slides over it. */
+export function Page({ title, note, actions, className = '', children }) {
     return (
-        <div className="page-head">
-            <div><h1>{title}</h1>{note && <p>{note}</p>}</div>
-            {children && <div className="actions">{children}</div>}
-        </div>
+        <>
+            <header className="hero">
+                <div className="wrap">
+                    <div className="hero-title"><h1>{title}</h1>{note && <p>{note}</p>}</div>
+                    {actions && <div className="actions on-scene">{actions}</div>}
+                </div>
+            </header>
+            <div className={`sheet ${className}`}><div className="wrap">{children}</div></div>
+        </>
     );
 }
 
-export function Card({ title, aside, className = '', children }) {
+export function Card({ title, aside, className = '', children, ...rest }) {
     return (
-        <section className={`card ${className}`}>
+        <section className={`card ${className}`} {...rest}>
             {title && <div className="card-head"><h2>{title}</h2>{aside}</div>}
             {children}
         </section>
     );
 }
 
-export function Choice({ value, options, onChange, label }) {
+export function Choice({ value, options, onChange, label, className = '' }) {
     return (
-        <div className="choice" role="radiogroup" aria-label={label}>
-            {options.map(([id, text]) => (
-                <button key={id} type="button" role="radio" aria-checked={value === id} className={value === id ? 'on' : ''} onClick={() => onChange(id)}>{text}</button>
+        <div className={`choice ${className}`} role="radiogroup" aria-label={label}>
+            {options.map(([id, text, Icon]) => (
+                <button key={id} type="button" role="radio" aria-checked={value === id} className={value === id ? 'on' : ''} onClick={() => onChange(id)}>{Icon && <Icon size={16} />}{text}</button>
             ))}
         </div>
     );

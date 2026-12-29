@@ -1,10 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { useSize } from '../lib/hooks';
 import { duration, minuteToTime, plural, timeToMinute } from '../lib/format';
 
 const HEIGHT = 132;
 const BASE = 86;      // the resting line
 const STEP = 20;      // minutes in one heartbeat
 const PEAK = 58;
+const NAMES = { eye: 'Eye', move: 'Movement', breathe: 'Breathing' };
 
 /** The part of the day to show: from an hour before waking to an hour after bedtime. */
 function dayRange(wake, sleep, day) {
@@ -32,14 +34,8 @@ function beat(x, width, size) {
 /** The day drawn as a heartbeat: tall beats are screen time, a flat line is time away. */
 export default function Pulse({ day }) {
     const box = useRef(null);
-    const [width, setWidth] = useState(0);
+    const { width } = useSize(box);
     const [hover, setHover] = useState(null);
-
-    useLayoutEffect(() => {
-        const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-        observer.observe(box.current);
-        return () => observer.disconnect();
-    }, []);
 
     const time = new Date();
     const now = time.getHours() * 60 + time.getMinutes();
@@ -81,7 +77,7 @@ export default function Pulse({ day }) {
                     ))}
                     {shown && <rect className="pulse-hover" x={x(shown.from)} y={14} width={beatWidth} height={BASE + 4} rx={4} />}
                     <line className="pulse-future" x1={nowX} x2={width} y1={BASE} y2={BASE} />
-                    <clipPath id="until-now"><rect x="0" y="0" width={nowX} height={HEIGHT} /></clipPath>
+                    <clipPath id="until-now"><rect className="pulse-reveal" x="0" y="0" width={nowX} height={HEIGHT} /></clipPath>
                     <path className="pulse-line" d={line} clipPath="url(#until-now)" />
                     {day.breaks.map((b, i) => (
                         <circle key={i} className={b.done ? 'pulse-break' : 'pulse-break skipped'} cx={x(b.minute)} cy={BASE + 22} r={b.kind === 'move' ? 5 : 3.5} />
@@ -94,7 +90,7 @@ export default function Pulse({ day }) {
                 <div className="tip" style={{ left: Math.min(width - 110, Math.max(110, x(shown.from) + beatWidth / 2)) }}>
                     <strong>{shown.seconds >= 30 ? `${Math.round(shown.seconds / 60)} min on screen` : 'Away'}</strong>
                     <span>{minuteToTime(shown.from)} to {minuteToTime(shown.from + STEP)}</span>
-                    {shownBreaks.map((b, i) => <span key={i}>{b.kind === 'eye' ? 'Eye' : 'Movement'} break {b.done ? 'taken' : 'skipped'}</span>)}
+                    {shownBreaks.map((b, i) => <span key={i}>{NAMES[b.kind]} break {b.done ? 'taken' : 'skipped'}</span>)}
                 </div>
             )}
         </div>

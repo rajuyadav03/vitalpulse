@@ -28,6 +28,58 @@ function weekTotals(days) {
     };
 }
 
+/* ─────────── What helps you ─────────── */
+
+const NEEDED_DAYS = 10;      // answers needed before anything is compared
+const NEEDED_EACH = 4;       // days needed on both sides
+const CLEAR_DIFFERENCE = 0.4; // on a scale from 1 to 5
+
+const middle = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+/** Each entry splits the days in two groups. `null` means the day says nothing about it. */
+function comparisons(days, targets) {
+    const screens = days.filter((d) => d.screenSeconds >= 1800).map((d) => d.screenSeconds);
+    const half = screens.length ? middle(screens) : 0;
+    const hours = Math.round(half / 360) / 10;
+    const enoughSleep = targets.sleep - 1;
+    return [
+        { id: 'breaks', yes: 'when you took most of your breaks', no: 'when you skipped more of them', test: (d) => (d.breaksDone + d.breaksSkipped >= 3 ? d.breaksDone / (d.breaksDone + d.breaksSkipped) >= 0.6 : null) },
+        { id: 'sleep', yes: `after ${enoughSleep} hours of sleep or more`, no: 'after less sleep', test: (d) => (d.habits.sleep > 0 ? d.habits.sleep >= enoughSleep : null) },
+        { id: 'screen', yes: `with less than ${hours} hours on screen`, no: 'with more', test: (d) => (d.screenSeconds >= 1800 ? d.screenSeconds < half : null) },
+        { id: 'water', yes: 'when you drank enough water', no: 'when you drank less', test: (d) => d.habits.water >= targets.water },
+        { id: 'workout', yes: 'when you did a workout', no: 'without one', test: (d) => d.habits.exercise >= 1 },
+    ];
+}
+
+/**
+ * Compares how you felt on different kinds of days.
+ * It only speaks when there are enough days and the difference is clear. It shows a pattern, not a proof.
+ */
+function whatHelps(days, targets) {
+    const answered = days.filter((day) => day.mood);
+    const missing = Math.max(0, NEEDED_DAYS - answered.length);
+    if (missing) return { missing, found: [] };
+    const found = [];
+    for (const { id, yes, no, test } of comparisons(answered, targets)) {
+        const withIt = answered.filter((d) => test(d) === true);
+        const without = answered.filter((d) => test(d) === false);
+        if (withIt.length < NEEDED_EACH || without.length < NEEDED_EACH) continue;
+        const better = mean(withIt.map((d) => d.mood));
+        const worse = mean(without.map((d) => d.mood));
+        if (better - worse < CLEAR_DIFFERENCE) continue;
+        found.push({ id, yes, no, better: round1(better), worse: round1(worse), days: withIt.length, otherDays: without.length, difference: better - worse });
+    }
+    found.sort((a, b) => b.difference - a.difference);
+    return { missing: 0, found: found.slice(0, 3) };
+}
+
+/** What hurt in these days, the most common first. */
+function painCount(days) {
+    const count = {};
+    for (const day of days) for (const area of day.hurts) count[area] = (count[area] || 0) + 1;
+    return Object.entries(count).map(([area, times]) => ({ area, times })).sort((a, b) => b.times - a.times);
+}
+
 const dayName = (day) => {
     const [y, m, d] = day.split('-').map(Number);
     return new Date(y, m - 1, d, 12).toLocaleDateString('en-US', { weekday: 'long' });
@@ -96,4 +148,4 @@ function streak(activeDays, today) {
     return count;
 }
 
-module.exports = { weekTotals, writeReview, streak };
+module.exports = { weekTotals, whatHelps, painCount, writeReview, streak };

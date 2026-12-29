@@ -3,7 +3,7 @@
  * One clock ticks every second and drives breaks, focus and reminders.
  */
 
-const { app, nativeTheme, powerMonitor, safeStorage, net } = require('electron');
+const { app, globalShortcut, nativeTheme, powerMonitor, safeStorage, net } = require('electron');
 const db = require('../services/dbService');
 const BreakEngine = require('../services/breakEngine');
 const FocusTimer = require('../services/focusTimer');
@@ -11,23 +11,36 @@ const Scheduler = require('../services/scheduler');
 const Notices = require('./notices');
 const ai = require('../services/aiService');
 const { readPlan, defaultPlan } = require('../services/plan');
-const { dayKey, addDays, weekStart } = require('../services/dates');
+const { dayKey, addDays, weekStart, toMinutes } = require('../services/dates');
 const insights = require('../services/insights');
+const { pickMoves, stepsFor } = require('../services/moves');
+const { createBusyWatch } = require('./busy');
+const { createUpdates } = require('./updates');
 const windows = require('./windows');
 
-const EXERCISES = ['reach', 'neck', 'shoulders', 'wrists', 'side'];
 const SAVE_EVERY = 30000;
+const HINT_SECONDS = 4.6;
+const BREATHE_SECONDS = 60;
+const WELL_DONE = 1900;       // how long the break screen says "well done" before it closes
+const CHECK_IN_HEIGHT = 218;
+const SETTLE_IN = 30 * 60000; // the evening question never comes right after the start
 
 const canStartAtLogin = () => app.isPackaged && process.platform !== 'linux';
 
-function createCore({ onChange }) {
+/**
+ * @param {Function} onChange - something changed, for the icon near the clock
+ * @param {Function} wakeWindow - make the app window again, without showing it
+ */
+function createCore({ onChange, wakeWindow }) {
     let settings = db.getSettings();
     let mainWindow = null;
     let noticeWindow = null;
     let breakWindow = null;
+    let hintWindow = null;
+    let miniWindow = null;
     let locked = false;
     let currentBreak = null;
-    let lastExercise = -1;
+    let nextCheckIn = Date.now() + SETTLE_IN; // do not ask before this moment
     let unsaved = null;       // screen time not written yet: { at, seconds }
     let lastSave = Date.now();
     let sessionKey = null;    // used only when the system cannot encrypt the key
@@ -36,6 +49,8 @@ function createCore({ onChange }) {
     const engine = new BreakEngine(settings);
     const focus = new FocusTimer();
     const scheduler = new Scheduler();
+    const busy = createBusyWatch(() => settings);
+    const updates = createUpdates({ db, isOn: () => settings.checkUpdates, onFound: () => changed() });
 
     /* ─────────── Windows ─────────── */
 
@@ -48,8 +63,11 @@ function createCore({ onChange }) {
 
     const notices = new Notices({
         show() {
-            if (noticeWindow && !noticeWindow.isDestroyed()) send(noticeWindow, 'overlay', notices.visible());
-            else noticeWindow = windows.createNoticeWindow({ dark: isDark() });
+            const card = notices.visible();
+            if (noticeWindow && !noticeWindow.isDestroyed()) {
+                windows.resizeNotice(noticeWindow, card.height);
+                send(noticeWindow, 'overlay', card);
+            } else noticeWindow = windows.createNoticeWindow({ dark: isDark(), height: card.height });
         },
         hide() {
             closeWindow(noticeWindow);
@@ -73,24 +91,48 @@ function createCore({ onChange }) {
             body: kind === 'eye' ? `Look far away for ${settings.eyeSeconds} seconds` : 'Stand up for a short stretch',
             seconds: 12,
             urgent: true,
-            onAction(action) {
-                if (action === 'snooze') { engine.snooze(5, Date.now()); changed(); }
-                else if (action === 'skip') endBreak(false);
-                else startBreak(kind);
+            async onAction(action) {
+                if (action === 'snooze') { engine.snooze(5, Date.now()); changed(); return; }
+                if (action === 'skip') { endBreak(false); return; }
+                // A call can start in these few seconds. Then the break goes back and waits.
+                if (action === 'timeout' && await busy.check(2000)) { engine.putBack(); changed(); return; }
+                if (engine.active === kind) startBreak(kind);
             },
         });
     });
 
+    /** What hurt this week comes first, then what you picked in the setup. */
+    function areasNow() {
+        const recent = insights.painCount(db.getDays(addDays(dayKey(), -6), 7)).map((p) => p.area);
+        return [...new Set([...recent, ...settings.areas])];
+    }
+
+    function movesNow(seconds) {
+        const turn = db.getValue('moveTurn') || 0;
+        db.setValue('moveTurn', (turn + 1) % 10000);
+        return pickMoves(areasNow(), turn, stepsFor(seconds));
+    }
+
     function startBreak(kind) {
-        const seconds = kind === 'eye' ? settings.eyeSeconds : settings.moveSeconds;
-        lastExercise = (lastExercise + 1) % EXERCISES.length;
-        const steps = kind === 'eye' ? [] : [0, 1, 2].map((i) => EXERCISES[(lastExercise + i) % EXERCISES.length]);
-        currentBreak = { type: 'break', kind, seconds, steps, sound: settings.sound, endsAt: Date.now() + seconds * 1000 };
-        if (settings.breakStyle === 'card') {
+        const seconds = { eye: settings.eyeSeconds, move: settings.moveSeconds, breathe: BREATHE_SECONDS }[kind];
+        currentBreak = {
+            type: 'break', kind, seconds, steps: kind === 'move' ? movesNow(seconds) : [],
+            sound: settings.sound, scene: settings.scene, motion: settings.motion, endsAt: Date.now() + seconds * 1000,
+        };
+        closeWindow(hintWindow);
+        if (settings.breakStyle === 'card' && kind !== 'breathe') {
             notices.push({ ...currentBreak, seconds: 0, total: seconds, urgent: true, onAction: () => endBreak(false) });
         } else {
-            breakWindow = windows.createBreakWindow();
-            breakWindow.on('closed', () => { breakWindow = null; });
+            closeWindow(breakWindow);
+            const win = windows.createBreakWindow();
+            breakWindow = win;
+            // Another program can keep the keyboard, so Esc is heard everywhere while the break is there.
+            globalShortcut.register('Escape', () => endBreak(false));
+            win.on('closed', () => {
+                if (breakWindow !== win) return;
+                breakWindow = null;
+                globalShortcut.unregister('Escape');
+            });
         }
     }
 
@@ -102,7 +144,12 @@ function createCore({ onChange }) {
             db.addBreak(kind, done);
             if (done && kind === 'move') db.addHabit('stretch');
         }
-        closeWindow(breakWindow);
+        if (done && shown && breakWindow) {
+            // Say "well done" for a moment, then give the screen back.
+            const win = breakWindow;
+            send(win, 'overlay', { ...shown, finished: true, taken: db.getDay().breaksDone });
+            setTimeout(() => closeWindow(win), WELL_DONE);
+        } else closeWindow(breakWindow);
         if (shown && notices.current?.type === 'break') notices.act(notices.current.id, 'ended');
         changed();
     }
@@ -124,6 +171,13 @@ function createCore({ onChange }) {
                 if (action === 'snooze') engine.used.water = Math.max(0, engine.limit('water') - 15 * 60);
             },
         });
+    });
+
+    engine.on('hint', (kind) => {
+        closeWindow(hintWindow);
+        const win = windows.createHintWindow(kind);
+        hintWindow = win;
+        setTimeout(() => closeWindow(win), HINT_SECONDS * 1000);
     });
 
     /* ─────────── Screen time ─────────── */
@@ -158,8 +212,50 @@ function createCore({ onChange }) {
                 onAction(action) { if (action === 'start') takeBreak('move'); },
             });
         }
+        closeWindow(miniWindow);
+        miniWindow = null;
         changed();
     });
+
+    /** The app window plays the focus sound, so it must be there, also when nobody sees it. */
+    const needsWindow = () => focus.isRunning() && settings.focusSound !== 'off';
+
+    /** The small timer is there while you focus and look at another window. */
+    function updateMini() {
+        if (!focus.session || !settings.miniTimer || (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())) {
+            if (miniWindow && !miniWindow.isDestroyed()) miniWindow.hide();
+            return;
+        }
+        if (!miniWindow || miniWindow.isDestroyed()) {
+            miniWindow = windows.createMiniWindow(db.getValue('miniPlace'));
+            miniWindow.on('moved', () => { const { x, y } = miniWindow.getBounds(); db.setValue('miniPlace', { x, y }); });
+            miniWindow.once('ready-to-show', () => { if (miniWindow && !miniWindow.isDestroyed()) miniWindow.showInactive(); });
+        } else if (!miniWindow.isVisible()) miniWindow.showInactive();
+        send(miniWindow, 'live', live());
+    }
+
+    /* ─────────── How the day felt ─────────── */
+
+    /** Asked once in the evening, and once more later if nobody answered. */
+    function askAboutDay(now) {
+        if (!settings.checkInAt || now < nextCheckIn || engine.awayFor > 0 || focus.isRunning() || currentBreak) return;
+        const time = new Date(now);
+        if (time.getHours() * 60 + time.getMinutes() < toMinutes(settings.checkInAt)) return;
+        const day = dayKey(time);
+        const asked = db.getValue('checkInAsked');
+        const times = asked?.day === day ? asked.times : 0;
+        nextCheckIn = now + 45 * 60000;
+        if (times >= 2 || db.getCheckin(day).answered) return;
+        db.setValue('checkInAsked', { day, times: times + 1 });
+        notices.push({
+            type: 'checkin',
+            title: 'How did today feel?',
+            body: 'One click. It helps VitalPulse find what is good for you.',
+            seconds: 60,
+            height: CHECK_IN_HEIGHT,
+            onAction(action) { if (action === 'skip') db.setValue('checkInAsked', { day, times: 2 }); changed(); },
+        });
+    }
 
     /* ─────────── Plan and reminders ─────────── */
 
@@ -181,6 +277,7 @@ function createCore({ onChange }) {
             title: item.title,
             body: item.detail,
             seconds: 45,
+            keepFor: item.type === 'own' ? 4 * 3600000 : undefined, // your own reminders survive a long meeting
             onAction(action) {
                 if (action === 'snooze') {
                     setTimeout(() => scheduler.emit('reminder', item), 10 * 60000);
@@ -200,12 +297,23 @@ function createCore({ onChange }) {
         return fake !== undefined && !app.isPackaged ? Number(fake) : powerMonitor.getSystemIdleTime();
     }
 
+    /** Look for a call only when it matters: just before something is due, or when the mouse stops. */
+    function watchBusy(now, idle) {
+        if (currentBreak) { busy.clear(); return; }
+        if (busy.get() || engine.dueWithin(30) || (idle >= 45 && idle < 900) || scheduler.upcoming(now, 1)[0]?.at - now < 30000) busy.check();
+    }
+
     function tick() {
         const now = Date.now();
-        engine.tick(now, idleSeconds(), { focusing: focus.isRunning(), locked });
+        const idle = idleSeconds();
+        watchBusy(now, idle);
+        engine.tick(now, idle, { focusing: focus.isRunning(), locked, busy: busy.get() });
         focus.tick(now);
         scheduler.tick(now);
-        notices.hold(engine.awayFor > 0 || engine.isPaused(now));
+        notices.hold(engine.awayFor > 0 || engine.isPaused(now) || Boolean(engine.busy));
+        askAboutDay(now);
+        updateMini();
+        if (!mainWindow && needsWindow()) wakeWindow();
         if (currentBreak) {
             const left = currentBreak.endsAt - now;
             // Much more time left than the break is long means the computer's clock was changed.
@@ -217,7 +325,7 @@ function createCore({ onChange }) {
 
     function live() {
         const now = Date.now();
-        return { day: dayKey(), breaks: engine.status(now), focus: focus.status(), upcoming: scheduler.upcoming(now, 4) };
+        return { day: dayKey(), breaks: engine.status(now), focus: focus.status(), upcoming: scheduler.upcoming(now, 4), update: updates.found() };
     }
 
     /* ─────────── AI ─────────── */
@@ -272,6 +380,7 @@ function createCore({ onChange }) {
         const before = db.getDays(addDays(first, -7), 7);
         const targets = db.getTargets();
         const saved = db.getValue('aiReview');
+        const recent = db.getDays(addDays(today, -59), 60);
         return {
             first,
             days,
@@ -282,6 +391,8 @@ function createCore({ onChange }) {
             aiReview: saved && saved.week === first ? saved.review : null,
             history: db.getDays(addDays(weekStart(today), -77), 84).map(({ day, score, hasData }) => ({ day, score, hasData, future: day > today })),
             streak: insights.streak(db.getActiveDays(), today),
+            helps: insights.whatHelps(recent, targets),
+            pains: insights.painCount(recent.slice(-30)),
         };
     }
 
@@ -290,6 +401,7 @@ function createCore({ onChange }) {
         focus,
         engine,
         notices,
+        updates,
         live,
         getPlan,
         getInsights,
@@ -299,14 +411,17 @@ function createCore({ onChange }) {
         setApiKey,
         canStartAtLogin,
 
-        start(win, { hidden }) {
-            mainWindow = win;
+        needsWindow,
+        setWindow(win) { mainWindow = win; },
+
+        start() {
             applySettings();
             clock = setInterval(tick, 1000);
             powerMonitor.on('lock-screen', () => { locked = true; });
             powerMonitor.on('unlock-screen', () => { locked = false; });
             powerMonitor.on('suspend', saveScreenTime);
-            if (!hidden) tick();
+            updates.start();
+            tick();
         },
 
         stop() {
@@ -314,23 +429,34 @@ function createCore({ onChange }) {
             if (focus.session) focus.stop(Date.now());
             saveScreenTime();
             notices.clear();
-            closeWindow(breakWindow);
+            updates.stop();
+            for (const win of [breakWindow, hintWindow, miniWindow]) closeWindow(win);
         },
 
-        getSettings: () => ({ ...settings, hasKey: Boolean(getApiKey()), canStartAtLogin: canStartAtLogin() }),
+        getSettings: () => ({ ...settings, hasKey: Boolean(getApiKey()), canStartAtLogin: canStartAtLogin(), canSeeCalls: busy.supported }),
         saveSettings(patch) {
             settings = db.saveSettings(patch);
             applySettings();
             changed();
         },
 
+        /** First start: the answer to one question becomes the settings. */
+        finishSetup(answers) {
+            if (!db.getRoutine()) db.saveRoutine(defaultPlan(db.getProfile() || {}));
+            nextCheckIn = Date.now() + SETTLE_IN;
+            this.saveSettings(answers);
+        },
+
         getToday() {
             saveScreenTime();
+            const activeDays = db.getActiveDays();
             return {
                 ...db.getDay(),
                 targets: db.getTargets(),
                 goals: db.getGoals(),
-                streak: insights.streak(db.getActiveDays(), dayKey()),
+                later: db.getLaterGoals(),
+                streak: insights.streak(activeDays, dayKey()),
+                isNew: activeDays.length === 0,
                 wake: db.getProfile()?.wake_time || '07:00',
                 sleep: db.getProfile()?.sleep_time || '23:00',
             };
@@ -363,13 +489,16 @@ function createCore({ onChange }) {
         },
         overlayAct(win, id, action) {
             if (win === breakWindow) endBreak(false);
-            else if (win === noticeWindow) notices.act(id, action);
+            else if (win === noticeWindow) {
+                if (action === 'stay') notices.stay(id);
+                else notices.act(id, action);
+            }
         },
 
         deleteEverything() {
             if (focus.session) { focus.removeAllListeners('ended'); focus.session = null; }
             notices.clear();
-            closeWindow(breakWindow);
+            for (const win of [breakWindow, hintWindow, miniWindow]) closeWindow(win);
             unsaved = null;
             sessionKey = null;
             settings = { ...db.getSettings(), startAtLogin: false };
