@@ -1,217 +1,136 @@
 /**
- * aiService.js — Generates a personalized daily routine via Gemini API.
- * Falls back to a mathematically derived default routine if the API key
- * is missing or the call fails. Never throws to the user.
+ * aiService.js — Optional Google Gemini calls: a daily plan and a weekly review.
+ *
+ * - The key goes in a header, never in the address.
+ * - Your name, goals and tasks are never sent.
+ * - Every answer is checked before it is used, and every failure has a clear reason.
+ *   A failed call must never look like it worked.
  */
 
-const axios = require('axios');
+const { TYPES, cleanPlan } = require('./plan');
 
-const GEMINI_ENDPOINT =
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent';
+const BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const TIMEOUT = 45000;
 
-/**
- * Generate a full daily routine using Gemini AI or fallback logic.
- * @param {Object} profile - The user's profile data
- * @param {string|null} apiKey - Optional Gemini API key
- * @returns {Object} The generated routine object
- */
-async function generateRoutineWithAI(profile, apiKey) {
-    // Attempt AI generation if API key is provided
-    if (apiKey && apiKey.trim()) {
-        try {
-            const routine = await _callGemini(profile, apiKey.trim());
-            if (routine) return routine;
-        } catch (err) {
-            console.warn('[AIService] Gemini call failed, using fallback:', err.message);
-        }
-    }
+class AiError extends Error { }
 
-    // Fallback: generate default routine from profile data
-    return _generateDefaultRoutine(profile);
-}
-
-/**
- * Call the Gemini API to generate a personalized routine.
- * @param {Object} profile
- * @param {string} apiKey
- * @returns {Object|null} Parsed routine or null on failure
- * @private
- */
-async function _callGemini(profile, apiKey) {
-    const prompt = `You are a health and productivity AI assistant. Based on the following user profile, generate a personalized daily routine.
-
-User Profile:
-- Name: ${profile.name}
-- Age: ${profile.age}
-- Height: ${profile.height_cm} cm
-- Weight: ${profile.weight_kg} kg
-- Goal: ${profile.goal}
-- Work type: ${profile.work_type}
-- Wake time: ${profile.wake_time}
-- Sleep time: ${profile.sleep_time}
-- Workout level: ${profile.workout_level}
-
-Return ONLY a valid JSON object (no markdown, no code blocks, no explanation) with this EXACT structure:
-{
-  "dailySchedule": [{ "time":"HH:MM", "activity":"...", "detail":"...", "type":"health|workout|meal|nap|sleep", "title":"..." }],
-  "mealSchedule": [{ "time":"HH:MM", "name":"...", "suggestion":"..." }],
-  "workoutTime": "HH:MM",
-  "workoutNote": "...",
-  "workoutPlan": ["step1", "step2", "step3"],
-  "napTime": "HH:MM",
-  "napDuration": 20,
-  "waterIntakeGoal": 8,
-  "waterSchedule": ["HH:MM"],
-  "dietTips": ["tip1", "tip2", "tip3"],
-  "sleepRoutine": { "windDownTime":"HH:MM", "sleepTime":"HH:MM", "wakeTime":"HH:MM" },
-  "summary": "One sentence describing the plan"
-}
-
-Make the plan realistic and personalized. Use 24-hour time format. Include at least 3 meals, a workout plan matching their level, and proper sleep/wake scheduling.`;
-
-    const response = await axios.post(
-        `${GEMINI_ENDPOINT}?key=${apiKey}`,
-        {
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-                temperature: 0.7,
-                maxOutputTokens: 2048,
+const PLAN_SCHEMA = {
+    type: 'object',
+    properties: {
+        summary: { type: 'string', description: 'One short sentence about the plan' },
+        items: {
+            type: 'array',
+            minItems: 6,
+            maxItems: 14,
+            items: {
+                type: 'object',
+                properties: {
+                    time: { type: 'string', description: '24-hour time as HH:MM' },
+                    title: { type: 'string', description: 'Two to four words' },
+                    detail: { type: 'string', description: 'One short, practical sentence' },
+                    type: { type: 'string', enum: TYPES },
+                },
+                required: ['time', 'title', 'detail', 'type'],
             },
         },
-        {
-            timeout: 30000,
-            headers: { 'Content-Type': 'application/json' },
+        workout: { type: 'array', items: { type: 'string' }, maxItems: 6 },
+        tips: { type: 'array', items: { type: 'string' }, maxItems: 4 },
+    },
+    required: ['summary', 'items', 'workout', 'tips'],
+};
+
+const REVIEW_SCHEMA = {
+    type: 'object',
+    properties: {
+        headline: { type: 'string', description: 'At most eight words' },
+        points: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 },
+        tryNext: { type: 'string', description: 'One small, clear action for next week' },
+    },
+    required: ['headline', 'points', 'tryNext'],
+};
+
+function reasonFor(status, body) {
+    const message = body?.error?.message || '';
+    if (/api key not valid|API_KEY_INVALID/i.test(JSON.stringify(body || {}))) return 'Google says this API key is not valid. Check it in Settings.';
+    if (status === 401 || status === 403) return 'This API key is not allowed to use Gemini. Check it in Google AI Studio.';
+    if (status === 404) return 'This AI model is no longer available. Choose a newer model name in Settings.';
+    if (status === 429) return 'You reached the limit of your Gemini key. Try again later.';
+    if (status >= 500) return 'Google Gemini has a problem right now. Try again later.';
+    return `Gemini refused the request${message ? `: ${message.slice(0, 160)}` : ` (error ${status})`}`;
+}
+
+async function request(prompt, schema, { key, model, fetch }) {
+    const send = async (withSchema) => {
+        const generationConfig = { responseMimeType: 'application/json', maxOutputTokens: 8192 };
+        if (withSchema) generationConfig.responseJsonSchema = schema;
+        let response;
+        try {
+            response = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+                body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }),
+                signal: AbortSignal.timeout(TIMEOUT),
+            });
+        } catch (err) {
+            throw new AiError(/^(Timeout|Abort)Error$/.test(err.name) ? 'Gemini took too long to answer. Try again.' : 'Could not reach Gemini. Check your internet connection.');
         }
-    );
+        return { status: response.status, ok: response.ok, body: await response.json().catch(() => null) };
+    };
 
-    const text = response.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) return null;
+    let result = await send(true);
+    // Some models do not take a schema. The prompt describes the shape too, so ask once more without it.
+    if (result.status === 400 && /schema/i.test(result.body?.error?.message || '')) result = await send(false);
+    if (!result.ok) throw new AiError(reasonFor(result.status, result.body));
 
-    // Clean up any markdown formatting the model might add
-    const cleaned = text
-        .replace(/```json\s*/gi, '')
-        .replace(/```\s*/gi, '')
-        .trim();
-
+    const candidate = result.body?.candidates?.[0];
+    const text = (candidate?.content?.parts || []).filter((part) => !part.thought).map((part) => part.text || '').join('');
+    if (!text) throw new AiError('Gemini sent an empty answer. Try again.');
     try {
-        return JSON.parse(cleaned);
+        return JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ''));
     } catch {
-        console.warn('[AIService] Failed to parse Gemini response as JSON');
-        return null;
+        throw new AiError(candidate.finishReason === 'MAX_TOKENS' ? 'The answer from Gemini was cut off. Try again.' : 'Gemini sent an answer that could not be read. Try again.');
     }
 }
 
-/**
- * Generate a mathematically derived default routine based on wake/sleep times.
- * @param {Object} profile
- * @returns {Object} Default routine object
- * @private
- */
-function _generateDefaultRoutine(profile) {
-    const wakeTime = profile.wake_time || '07:00';
-    const sleepTime = profile.sleep_time || '23:00';
-
-    const [wH, wM] = wakeTime.split(':').map(Number);
-    const [sH, sM] = sleepTime.split(':').map(Number);
-
-    // Helper: add minutes to a base time and return "HH:MM"
-    function addMinutes(baseH, baseM, addMin) {
-        let totalMin = baseH * 60 + baseM + addMin;
-        if (totalMin >= 1440) totalMin -= 1440;
-        const h = Math.floor(totalMin / 60);
-        const m = totalMin % 60;
-        return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-    }
-
-    // Derive key times from wake time offset
-    const breakfastTime = addMinutes(wH, wM, 30);    // wake + 30min
-    const lunchTime = addMinutes(wH, wM, 300);       // wake + 5h
-    const dinnerTime = addMinutes(wH, wM, 660);      // wake + 11h
-    const workoutTime = addMinutes(wH, wM, 90);      // wake + 1.5h
-    const napTime = addMinutes(wH, wM, 420);         // wake + 7h
-    const windDownTime = addMinutes(sH, sM, -60);    // sleep - 1h
-
-    // Water schedule: every 2h from wake to sleep
-    const waterSchedule = [];
-    for (let i = 0; i < 8; i++) {
-        waterSchedule.push(addMinutes(wH, wM, i * 120));
-    }
-
-    // Workout plan based on level
-    const workoutPlans = {
-        beginner: [
-            '5 min warm-up walk',
-            '10 min light bodyweight exercises',
-            '5 min cool-down stretches',
-        ],
-        intermediate: [
-            '5 min dynamic stretching',
-            '20 min strength training',
-            '10 min cardio',
-            '5 min cool-down',
-        ],
-        advanced: [
-            '10 min warm-up',
-            '30 min high-intensity training',
-            '15 min strength circuits',
-            '5 min stretching',
-        ],
-        athlete: [
-            '10 min dynamic warm-up',
-            '40 min sport-specific training',
-            '20 min conditioning',
-            '10 min recovery stretches',
-        ],
+/** Exactly what is sent for a plan. The app shows this list to the user. */
+function planFacts(profile) {
+    const facts = {
+        age: profile.age, height_cm: profile.height_cm, weight_kg: profile.weight_kg,
+        aim: profile.goal, work: profile.work_type, wake: profile.wake_time, sleep: profile.sleep_time, fitness: profile.workout_level,
     };
-
-    const level = profile.workout_level || 'beginner';
-    const workoutPlan = workoutPlans[level] || workoutPlans.beginner;
-
-    // Workout note based on goal
-    const workoutNotes = {
-        weight_loss: 'Focus on calorie-burning cardio and strength training',
-        gain: 'Focus on progressive overload and protein-rich meals',
-        stay_healthy: 'Maintain balanced exercise across cardio and strength',
-        focus: 'Light exercise to boost mental clarity and reduce stress',
-    };
-
-    return {
-        dailySchedule: [
-            { time: wakeTime, activity: 'Wake Up', detail: 'Start your day with a glass of water', type: 'health', title: '☀️ Rise & Shine' },
-            { time: breakfastTime, activity: 'Breakfast', detail: 'Protein-rich breakfast to fuel your morning', type: 'meal', title: '🍳 Breakfast' },
-            { time: workoutTime, activity: 'Workout', detail: workoutNotes[profile.goal] || 'Daily exercise session', type: 'workout', title: '💪 Workout' },
-            { time: addMinutes(wH, wM, 180), activity: 'Focus Block', detail: 'Deep work session — minimize distractions', type: 'health', title: '🎯 Focus Time' },
-            { time: lunchTime, activity: 'Lunch', detail: 'Balanced meal with vegetables and lean protein', type: 'meal', title: '🥗 Lunch' },
-            { time: napTime, activity: 'Power Nap', detail: 'Quick 20-minute rest to recharge', type: 'nap', title: '😴 Power Nap' },
-            { time: addMinutes(wH, wM, 480), activity: 'Afternoon Focus', detail: 'Second productive work block', type: 'health', title: '📊 Afternoon Focus' },
-            { time: dinnerTime, activity: 'Dinner', detail: 'Light, nutritious evening meal', type: 'meal', title: '🍽 Dinner' },
-            { time: windDownTime, activity: 'Wind Down', detail: 'Dim lights, no screens, light reading', type: 'sleep', title: '🌙 Wind Down' },
-            { time: sleepTime, activity: 'Sleep', detail: 'Get 7-9 hours of quality rest', type: 'sleep', title: '💤 Bedtime' },
-        ],
-        mealSchedule: [
-            { time: breakfastTime, name: 'Breakfast', suggestion: 'Oatmeal with fruits, eggs, or whole grain toast' },
-            { time: lunchTime, name: 'Lunch', suggestion: 'Grilled chicken salad, quinoa bowl, or lean protein with vegetables' },
-            { time: dinnerTime, name: 'Dinner', suggestion: 'Baked fish with steamed vegetables, or a light stir-fry' },
-        ],
-        workoutTime,
-        workoutNote: workoutNotes[profile.goal] || 'Maintain a balanced exercise routine',
-        workoutPlan,
-        napTime,
-        napDuration: 20,
-        waterIntakeGoal: 8,
-        waterSchedule,
-        dietTips: [
-            'Drink water before each meal to aid digestion',
-            'Include protein in every meal to maintain energy levels',
-            'Limit processed foods and added sugars',
-        ],
-        sleepRoutine: {
-            windDownTime,
-            sleepTime,
-            wakeTime,
-        },
-        summary: `Personalized ${level} routine: wake at ${wakeTime}, workout at ${workoutTime}, sleep at ${sleepTime}`,
-    };
+    return Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== null && value !== undefined && value !== ''));
 }
 
-module.exports = { generateRoutineWithAI };
+async function generatePlan(profile, options) {
+    const prompt = `Make a realistic daily plan for one person, using simple English.
+Facts: ${JSON.stringify(planFacts(profile))}
+Rules:
+- Start at the wake time and end at the sleep time. Use 24-hour HH:MM times.
+- Include three meals, one workout that fits the fitness level, two work blocks, one short rest and a wind-down.
+- Give general wellness ideas only. No medical advice, calorie limits, supplements or medicines.
+Answer with JSON: {"summary","items":[{"time","title","detail","type"}],"workout":[],"tips":[]}. "type" is one of ${TYPES.join(', ')}.`;
+    const plan = cleanPlan(await request(prompt, PLAN_SCHEMA, options), { wake: profile.wake_time, source: 'ai' });
+    if (!plan || plan.items.length < 4) throw new AiError('The plan from Gemini was not complete. Try again.');
+    return plan;
+}
+
+async function reviewWeek(facts, options) {
+    const prompt = `Write a short, friendly weekly review for a person who works at a computer, using simple English.
+Weekly totals: ${JSON.stringify(facts)}
+Rules:
+- Use only these numbers. Do not guess reasons and do not invent facts. null means not recorded.
+- Compare with the previous week only when it has data.
+- No medical advice and no diagnosis.
+Answer with JSON: {"headline","points":[2 to 4 short sentences],"tryNext"}.`;
+    const raw = await request(prompt, REVIEW_SCHEMA, options);
+    const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+    const review = {
+        headline: text(raw?.headline, 120),
+        points: (Array.isArray(raw?.points) ? raw.points : []).map((p) => text(p, 300)).filter(Boolean).slice(0, 4),
+        tryNext: text(raw?.tryNext, 300),
+    };
+    if (!review.headline || !review.points.length || !review.tryNext) throw new AiError('The review from Gemini was not complete. Try again.');
+    return review;
+}
+
+module.exports = { generatePlan, reviewWeek, planFacts, AiError };

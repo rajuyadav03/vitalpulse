@@ -1,43 +1,48 @@
-/**
- * main.jsx — React application entry point.
- * Mounts the App component to the DOM.
- */
-
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import '@fontsource-variable/instrument-sans';
+import './styles/app.css';
 import App from './App';
-import './styles/global.css';
+import Notice from './pages/Notice';
+import Break from './pages/Break';
 
 class ErrorBoundary extends React.Component {
-    constructor(props) {
-        super(props);
-        this.state = { hasError: false, error: null, info: null };
-    }
+    state = { error: null };
+
     static getDerivedStateFromError(error) {
-        return { hasError: true, error };
+        return { error };
     }
-    componentDidCatch(error, info) {
-        console.error("Caught by ErrorBoundary:", error, info);
-        this.setState({ info });
-    }
+
     render() {
-        if (this.state.hasError) {
-            return (
-                <div style={{ padding: 20, color: 'red', background: '#ffebee', height: '100vh', overflow: 'auto' }}>
-                    <h1>Application Crashed</h1>
-                    <pre style={{ whiteSpace: 'pre-wrap' }}>{this.state.error && this.state.error.toString()}</pre>
-                    <pre style={{ whiteSpace: 'pre-wrap', marginTop: 10, fontSize: '11px' }}>{this.state.info && this.state.info.componentStack}</pre>
-                </div>
-            );
-        }
-        return this.props.children;
+        if (!this.state.error) return this.props.children;
+        return (
+            <div className="crash">
+                <h1>This page stopped working</h1>
+                <p>Your data is safe. Reload the page to continue.</p>
+                <pre>{String(this.state.error)}</pre>
+                <button className="button primary" onClick={() => window.location.reload()}>Reload</button>
+            </div>
+        );
     }
 }
 
+function NoBridge() {
+    return (
+        <div className="crash">
+            <h1>Please open the VitalPulse app</h1>
+            <p>This address only works inside the desktop app. Run <code>npm start</code> and use the window that opens.</p>
+        </div>
+    );
+}
+
+const route = window.location.hash.slice(1);
+let Page = App;
+if (!window.api) Page = NoBridge;
+else if (route === '/notice') Page = Notice;
+else if (route === '/break') Page = Break;
+
 ReactDOM.createRoot(document.getElementById('root')).render(
-    <React.StrictMode>
-        <ErrorBoundary>
-            <App />
-        </ErrorBoundary>
-    </React.StrictMode>
+    <ErrorBoundary>
+        <Page />
+    </ErrorBoundary>,
 );
