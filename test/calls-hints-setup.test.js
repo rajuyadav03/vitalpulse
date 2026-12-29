@@ -6,6 +6,7 @@ const { cleanSettings, AREAS, DEFAULTS } = require('../services/settingsRules');
 const { MOVES, pickMoves, stepsFor } = require('../services/moves');
 const { quickSetup } = require('../services/quickSetup');
 const { isNewer } = require('../services/version');
+const { loginFile, opensAtLogin } = require('../services/loginFile');
 
 const START = new Date(2026, 11, 30, 10, 0).getTime();
 const CALL = { reason: 'call', app: 'Zoom' };
@@ -144,6 +145,17 @@ test('versions are compared by number', () => {
     assert.ok(isNewer('v2.10.0', '2.9.3'));
     assert.ok(isNewer('v3.0.0', '2.9.3'));
     for (const other of ['v2.9.3', '2.9.2', 'v1.0.7', 'latest', '', null, 'v3.0.0-beta.1']) assert.ok(!isNewer(other, '2.9.3'), String(other));
+});
+
+test('the file for login names the program, also with strange signs in its path', () => {
+    assert.match(loginFile('darwin', '/Applications/Rock & Roll/VitalPulse'), /<string>\/Applications\/Rock &#38; Roll\/VitalPulse<\/string>\s+<string>--hidden<\/string>/);
+    assert.ok(loginFile('linux', '/home/asha/"my" apps/100%/$1.AppImage').includes(String.raw`Exec="/home/asha/\\"my\\" apps/100%%/\\$1.AppImage" --hidden`));
+    for (const system of ['darwin', 'linux']) {
+        assert.ok(opensAtLogin(system, loginFile(system, '/a/app'), '/a/app'));
+        assert.ok(!opensAtLogin(system, loginFile(system, '/a/app'), '/moved/app'), 'the program is somewhere else now');
+    }
+    const linux = loginFile('linux', '/a/app');
+    for (const off of [linux.replace('enabled=true', 'enabled=false'), `${linux}Hidden=true\n`]) assert.ok(!opensAtLogin('linux', off, '/a/app'), 'the desktop turned it off');
 });
 
 test('new settings are checked like the old ones', () => {

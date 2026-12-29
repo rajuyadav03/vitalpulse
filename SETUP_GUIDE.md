@@ -63,7 +63,7 @@ VitalPulse asks GitHub once a day if there is a newer version and then shows an 
 | macOS | `~/Library/Application Support/vitalpulse` |
 | Linux | `~/.config/vitalpulse` |
 
-`vitalpulse.db` is your data. `vitalpulse-backup-v1.db` is a copy made before the upgrade from version 1. If you uninstall VitalPulse, this folder stays. Delete it if you do not need it any more.
+`vitalpulse.db` is your data. `vitalpulse-backup-v1.db` is a copy made before the upgrade from version 1. If you uninstall VitalPulse, this folder stays. Delete it if you do not need it any more. On a Mac or Linux, turn off **Open when the computer starts** before you delete the app.
 
 ## Problems
 

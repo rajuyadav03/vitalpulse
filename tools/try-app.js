@@ -92,6 +92,15 @@ async function shows(name, app, words) {
 const setup = () => run(path.join(DIST, 'VitalPulse-Setup.exe'), '/S'); // /S: without a window
 const INSTALLED = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'vitalpulse', 'VitalPulse.exe');
 
+/** The installer of version 1 sometimes stops with an error and works the next time. */
+function installOld(file) {
+    for (let time = 1; time <= 4; time++) {
+        console.log(`\nFirst the last release, time ${time}: ${file}`);
+        if (attempt(() => { run(file, '/S'); return 'done'; })) return;
+    }
+    throw new Error('The last release could not be installed.');
+}
+
 /** Drags the app out of the disk image. */
 function fromDiskImage(arch) {
     const disk = path.join(folder, `disk-${arch}`);
@@ -113,10 +122,7 @@ function* programs() {
         }[process.platform]);
     } else if (WINDOWS) {
         yield path.join(DIST, 'VitalPulse-Portable.exe');
-        for (const file of fs.existsSync(LAST_RELEASE) ? fs.readdirSync(LAST_RELEASE) : []) {
-            console.log('\nFirst the last release:', file);
-            run(path.join(LAST_RELEASE, file), '/S');
-        }
+        for (const file of fs.existsSync(LAST_RELEASE) ? fs.readdirSync(LAST_RELEASE) : []) installOld(path.join(LAST_RELEASE, file));
         setup();
         yield INSTALLED;
     } else if (MAC) {
@@ -139,6 +145,22 @@ const loginList = () => attempt(() => run('reg', 'query', LOGIN_LIST));
 const opensAtLogin = (program) => loginList().split('\n').some((line) => line.includes(path.basename(program)) && line.includes('--hidden'));
 const loginSwitch = () => ask('window.api.settings.get().then(({ startAtLogin }) => startAtLogin)');
 
+// A Mac and Linux have a file for this.
+const LOGIN_FILE = MAC
+    ? path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.vitalpulse.app.plist')
+    : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart', 'vitalpulse.desktop');
+
+/** Opens the app like the computer does at login. Says which programs run then. */
+async function openLikeAtLogin() {
+    const session = MAC && `gui/${process.getuid()}`;
+    if (MAC) run('launchctl', 'bootstrap', session, LOGIN_FILE);
+    else run('gio', 'launch', LOGIN_FILE);
+    await wait(8000);
+    const running = attempt(() => run('pgrep', '-ifl', 'vitalpulse.* --hidden'));
+    attempt(() => (MAC ? run('launchctl', 'bootout', `${session}/com.vitalpulse.app`) : run('pkill', '-if', 'vitalpulse.* --hidden')));
+    return running;
+}
+
 async function tryDelete(app) {
     await ask('window.api.data.deleteAll("DELETE")').catch(() => null);
     await app.over;
@@ -160,12 +182,13 @@ async function trySetup(app, program) {
         return window.api.insights.copyPicture(picture.toDataURL('image/png')).then(() => 'copied', (err) => err.message);
     })()`);
     check('A picture can be copied', copied === 'copied', copied);
-    if (MAC) {
-        const answer = await ask('window.api.settings.startAtLogin(true).then(() => "on", (err) => err.message)');
-        console.log('     Open at login:', answer);
-        check('The switch shows what the Mac does', await loginSwitch() === (answer === 'on'));
-    }
-    if (WINDOWS) {
+    if (!WINDOWS) {
+        check('The switch for login is on', await loginSwitch() === true);
+        const running = await openLikeAtLogin();
+        check('The computer opens it at login', running.includes('--hidden'), attempt(() => fs.readFileSync(LOGIN_FILE, 'utf8')));
+        await ask('window.api.settings.startAtLogin(false)');
+        check('Turned off, nothing is left of it', await loginSwitch() === false && !fs.existsSync(LOGIN_FILE));
+    } else {
         const width = run('powershell', '-NoProfile', '-Sta', '-Command', '(Get-Clipboard -Format Image).Width').trim();
         check('The copied picture can be pasted', width === '40', `Its width is "${width}".`);
         check('Windows opens it at login, near the clock', opensAtLogin(program) && await loginSwitch() === true, loginList());

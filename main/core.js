@@ -16,7 +16,7 @@ const insights = require('../services/insights');
 const { pickMoves, stepsFor } = require('../services/moves');
 const { createBusyWatch } = require('./busy');
 const { createUpdates } = require('./updates');
-const login = require('./login');
+const launch = require('./launch');
 const windows = require('./windows');
 
 const SAVE_EVERY = 30000;
@@ -428,14 +428,14 @@ function createCore({ onChange, wakeWindow }) {
             for (const win of [breakWindow, hintWindow, miniWindow]) closeWindow(win);
         },
 
-        getSettings: () => ({ ...settings, startAtLogin: login.isOn(), canStartAtLogin: login.isPossible(), canSeeCalls: busy.supported }),
+        getSettings: () => ({ ...settings, startAtLogin: launch.isAtLogin(), canStartAtLogin: app.isPackaged, canSeeCalls: busy.supported }),
         saveSettings(patch) {
             settings = db.saveSettings(patch);
             applySettings();
             changed();
         },
         startAtLogin(on) {
-            try { login.set(on); } finally { changed(); }
+            try { launch.setAtLogin(on); } finally { changed(); }
         },
 
         /** First start: the answer to one question becomes the settings. */
@@ -499,10 +499,9 @@ function createCore({ onChange, wakeWindow }) {
             for (const win of [breakWindow, hintWindow, miniWindow]) closeWindow(win);
             unsaved = null;
             sessionKey = null;
-            login.set(false);
+            launch.setAtLogin(false);
             db.deleteAllData();
-            app.relaunch({ execPath: login.FILE, args: process.argv.slice(1).filter((arg) => arg !== '--hidden') });
-            app.exit(0);
+            launch.openAgain();
         },
     };
 }
