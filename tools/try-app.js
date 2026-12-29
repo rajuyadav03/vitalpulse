@@ -150,13 +150,13 @@ const LOGIN_FILE = MAC
     ? path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.vitalpulse.app.plist')
     : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart', 'vitalpulse.desktop');
 
-/** Opens the app like the computer does at login. Says which programs run then. */
+/** Opens the app like the computer does at login. Gives back the numbers of the programs that run then. */
 async function openLikeAtLogin() {
     const session = MAC && `gui/${process.getuid()}`;
     if (MAC) run('launchctl', 'bootstrap', session, LOGIN_FILE);
     else execFileSync('gio', ['launch', LOGIN_FILE], { stdio: 'ignore', timeout: 60000 }); // with an output, this would wait until the app ends
     await wait(8000);
-    const running = attempt(() => run('pgrep', '-ifl', 'vitalpulse.* --hidden'));
+    const running = attempt(() => run('pgrep', '-if', 'vitalpulse.* --hidden'));
     attempt(() => (MAC ? run('launchctl', 'bootout', `${session}/com.vitalpulse.app`) : run('pkill', '-if', 'vitalpulse.* --hidden')));
     return running;
 }
@@ -185,7 +185,7 @@ async function trySetup(app, program) {
     if (!WINDOWS) {
         check('The switch for login is on', await loginSwitch() === true);
         const running = await openLikeAtLogin();
-        check('The computer opens it at login', running.includes('--hidden'), attempt(() => fs.readFileSync(LOGIN_FILE, 'utf8')));
+        check('The computer opens it at login', running !== '', attempt(() => fs.readFileSync(LOGIN_FILE, 'utf8')));
         await ask('window.api.settings.startAtLogin(false)');
         check('Turned off, nothing is left of it', await loginSwitch() === false && !fs.existsSync(LOGIN_FILE));
     } else {

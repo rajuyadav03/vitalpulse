@@ -6,7 +6,6 @@
  */
 
 const { app } = require('electron');
-const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { ID, loginFile, opensAtLogin } = require('../services/loginFile');
@@ -52,13 +51,9 @@ const wasOpenedAtLogin = () => process.argv.includes('--hidden') || (MAC && app.
 /** Closes the app and opens it again, now with its window. */
 function openAgain() {
     const args = process.argv.slice(1).filter((arg) => arg !== '--hidden');
-    if (app.isPackaged && process.env.APPIMAGE) {
-        // The unpacked copy goes away with this app, so the new one must be on its way before that.
-        app.releaseSingleInstanceLock();
-        spawn(PROGRAM, args, { detached: true, stdio: 'ignore' }).unref();
-    } else {
-        app.relaunch({ execPath: PROGRAM, args });
-    }
+    // A program that is opened this way has fewer rights. The Linux file cannot mount itself then, but it can unpack itself.
+    if (app.isPackaged && process.env.APPIMAGE) args.unshift('--appimage-extract-and-run');
+    app.relaunch({ execPath: PROGRAM, args });
     app.exit(0);
 }
 
