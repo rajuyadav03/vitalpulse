@@ -22,7 +22,10 @@ export default function Setup() {
         setAreas(next);
         setMove(on ? shows : AREAS.find((area) => area.id === next.at(-1))?.move || 'stand');
     };
-    const start = () => run(window.api.setup.finish(areas, settings.canStartAtLogin && startAtLogin));
+    const start = async () => {
+        const done = await run(window.api.setup.finish(areas));
+        if (done && settings.canStartAtLogin && startAtLogin) run(window.api.settings.startAtLogin(true));
+    };
 
     return (
         <main className="setup">

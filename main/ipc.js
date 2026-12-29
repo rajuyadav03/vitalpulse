@@ -5,7 +5,7 @@
 
 const { app, ipcMain, dialog, shell, BrowserWindow, clipboard, ClipboardItem } = require('electron');
 const fs = require('fs');
-const { isTime, dayKey, addDays } = require('../services/dates');
+const { isTime, dayKey, addDays, writesPm } = require('../services/dates');
 const { cleanPlan } = require('../services/plan');
 const { toCsv } = require('../services/csv');
 const { quickSetup } = require('../services/quickSetup');
@@ -71,10 +71,8 @@ function registerIpc(core, { quitting, open }) {
     /* App window */
     handle('app:info', () => ({
         version: app.getVersion(),
-        platform: process.platform,
         dataPath: app.getPath('userData'),
-        // Show times the way this computer does: 7:30 PM or 19:30.
-        hour12: Boolean(new Intl.DateTimeFormat(app.getSystemLocale() || 'en-GB', { hour: 'numeric' }).resolvedOptions().hour12),
+        hour12: writesPm(app.getSystemLocale()), // show times the way this computer does
     }));
     handleWindow('app:minimize', (win) => win.minimize());
     handleWindow('app:maximize', (win) => (win.isMaximized() ? win.unmaximize() : win.maximize()));
@@ -95,12 +93,13 @@ function registerIpc(core, { quitting, open }) {
     handle('profile:get', () => db.getProfile());
     change('profile:save', saveProfile);
     handle('setup:preview', (areas) => quickSetup(areasOf(areas)).promises);
-    handle('setup:finish', (areas, startAtLogin) => {
+    handle('setup:finish', (areas) => {
         saveProfile({ wake_time: '07:00', sleep_time: '23:00', work_type: 'desk', goal: 'stay_healthy', workout_level: 'beginner' });
-        core.finishSetup({ ...quickSetup(areasOf(areas)).settings, startAtLogin: startAtLogin === true });
+        core.finishSetup(quickSetup(areasOf(areas)).settings);
     });
     handle('settings:get', async () => ({ ...core.getSettings(), hasKey: await core.hasApiKey() }));
     handle('settings:save', (patch) => core.saveSettings(patch));
+    handle('settings:startAtLogin', (on) => core.startAtLogin(on === true));
     handle('settings:setKey', (key) => core.setApiKey(typeof key === 'string' ? key.trim().slice(0, 200) : ''));
 
     /* Today */

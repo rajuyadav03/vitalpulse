@@ -13,10 +13,11 @@ const listen = (channel) => (callback) => {
 };
 
 contextBridge.exposeInMainWorld('api', {
+    platform: process.platform,
     app: { info: call('app:info'), minimize: call('app:minimize'), maximize: call('app:maximize'), hide: call('app:hide'), quit: call('app:quit'), open: call('app:open'), checkUpdate: call('app:checkUpdate'), openUpdate: call('app:openUpdate') },
     profile: { get: call('profile:get'), save: call('profile:save') },
     setup: { preview: call('setup:preview'), finish: call('setup:finish') },
-    settings: { get: call('settings:get'), save: call('settings:save'), setKey: call('settings:setKey') },
+    settings: { get: call('settings:get'), save: call('settings:save'), startAtLogin: call('settings:startAtLogin'), setKey: call('settings:setKey') },
     today: { get: call('today:get') },
     live: { get: call('live:get') },
     habits: { add: call('habits:add'), remove: call('habits:remove'), sleep: call('habits:sleep'), target: call('habits:target') },

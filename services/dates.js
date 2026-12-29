@@ -39,4 +39,13 @@ function toTime(minutes) {
     return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 }
 
-module.exports = { dayKey, addDays, weekStart, isTime, toMinutes, toTime };
+/** Does this language write 7:30 PM, and not 19:30? Some systems give names that JavaScript does not know, like "en-US@posix". */
+function writesPm(language) {
+    try {
+        return new Intl.DateTimeFormat(language, { hour: 'numeric' }).resolvedOptions().hour12;
+    } catch {
+        return false;
+    }
+}
+
+module.exports = { dayKey, addDays, weekStart, isTime, toMinutes, toTime, writesPm };

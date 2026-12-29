@@ -233,8 +233,8 @@ input[type='time'] { font-variant-numeric: tabular-nums; }
 .toast.bad { background: #8f2a1e; }
 .spark { position: fixed; z-index: 20; border-radius: 50%; pointer-events: none; }
 
-.crash { max-width: 520px; margin: 18vh auto; padding: 0 24px; display: grid; gap: 14px; justify-items: start; }
-.crash pre { white-space: pre-wrap; color: var(--muted); font-size: 13px; }
+.crash { max-width: 520px; height: 100%; margin: auto; padding: 0 24px; display: grid; gap: 14px; place-content: center start; justify-items: start; color: #fff; }
+.crash pre { white-space: pre-wrap; opacity: .72; font-size: 13px; }
 
 /* ─── Movement ─── */
 

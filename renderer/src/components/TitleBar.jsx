@@ -8,8 +8,8 @@ export function Mark({ size = 26 }) {
     );
 }
 
-export default function TitleBar({ platform }) {
-    const mac = platform === 'darwin';
+export default function TitleBar() {
+    const mac = window.api.platform === 'darwin';
     return (
         <header className={mac ? 'titlebar mac' : 'titlebar'}>
             <div className="brand"><Mark /><span>VitalPulse</span></div>

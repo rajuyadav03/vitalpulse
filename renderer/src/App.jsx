@@ -82,7 +82,11 @@ function useSound(live, settings) {
 
 export default function App() {
     const [place, setPlace] = useState({ page: 'today', part: null });
-    const [info, setInfo] = useState(null);
+    const info = useData(async () => {
+        const answer = await window.api.app.info();
+        setClockStyle(answer.hour12);
+        return answer;
+    });
     const profile = useData(async () => (await window.api.profile.get()) || { setup_done: 0 });
     const settings = useData(() => window.api.settings.get());
     const live = useLiveSource();
@@ -90,8 +94,6 @@ export default function App() {
     const { sound, listen } = useSound(live, settings);
     const go = useCallback((page, part = null) => setPlace({ page, part }), []);
     useCalm(settings?.motion ?? true);
-
-    useEffect(() => { window.api.app.info().then((value) => { setClockStyle(value.hour12); setInfo(value); }); }, []);
 
     // Ctrl+1 to Ctrl+5 switch pages.
     useEffect(() => {
@@ -103,7 +105,7 @@ export default function App() {
         return () => window.removeEventListener('keydown', onKey);
     }, [go]);
 
-    if (!profile || !settings || !live || !info) return <div className="shell"><TitleBar platform={info?.platform} /></div>;
+    if (!profile || !settings || !live || !info) return <div className="shell"><TitleBar /></div>;
 
     const ready = profile.setup_done === 1;
     const { page, part } = place;
@@ -113,7 +115,7 @@ export default function App() {
         <AppContext.Provider value={{ profile, settings, live, info, toast, run, go, part, listen }}>
             <div className={ready ? 'shell' : 'shell new'}>
                 <Backdrop view={view} sound={sound} settings={settings} />
-                <TitleBar platform={info.platform} />
+                <TitleBar />
                 {ready ? (
                     <>
                         <Nav page={page} go={go} />

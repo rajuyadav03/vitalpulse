@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { dayKey, addDays, weekStart, toTime, isTime } = require('../services/dates');
+const { dayKey, addDays, weekStart, toTime, isTime, writesPm } = require('../services/dates');
 const { calculate } = require('../services/healthScore');
 const { cleanSettings } = require('../services/settingsRules');
 const { toCsv } = require('../services/csv');
@@ -25,6 +25,11 @@ test('times wrap around midnight in both directions', () => {
     assert.equal(toTime(1470), '00:30');
     assert.equal(isTime('24:00'), false);
     assert.equal(isTime('7:00'), false);
+});
+
+test('times look like on the rest of the computer, also with a strange language name', () => {
+    assert.deepEqual(['en-US', 'en-IN', 'en-GB', 'de-DE'].map(writesPm), [true, true, false, false]);
+    assert.deepEqual(['en-US@posix', 'C', ''].map(writesPm), [false, false, false]);
 });
 
 test('score uses the user\'s own targets', () => {

@@ -254,6 +254,23 @@ function Ai() {
     );
 }
 
+/** People can also change this in Windows or macOS itself, so it is read again when they come back. */
+function LoginRow() {
+    const { settings, run } = useApp();
+    const [on, setOn] = useState(settings.startAtLogin);
+    useEffect(() => {
+        const look = () => api.settings.get().then((now) => setOn(now.startAtLogin));
+        look();
+        window.addEventListener('focus', look);
+        return () => window.removeEventListener('focus', look);
+    }, [settings]);
+    return (
+        <Row title="Open when the computer starts" note="It opens quietly near the clock">
+            <Switch label="Open when the computer starts" checked={on} onChange={(value) => run(api.settings.startAtLogin(value))} />
+        </Row>
+    );
+}
+
 function Data() {
     const { settings, info, live, run, toast } = useApp();
     const [word, setWord] = useState(null);
@@ -268,7 +285,7 @@ function Data() {
     };
     return (
         <Card title="App and data" id="part-data">
-            {settings.canStartAtLogin && <Row title="Open when the computer starts" note="It opens quietly near the clock"><Switch label="Open when the computer starts" checked={settings.startAtLogin} onChange={set('startAtLogin')} /></Row>}
+            {settings.canStartAtLogin && <LoginRow />}
             <Row title="Tell me about new versions" note="Asks GitHub once a day. Nothing about you is sent.">
                 {live.update
                     ? <button className="button primary" onClick={() => api.app.openUpdate()}>Get version {live.update}</button>

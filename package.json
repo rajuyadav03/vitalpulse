@@ -51,7 +51,8 @@
       "include": "tools/installer.nsh"
     },
     "portable": {
-      "artifactName": "VitalPulse-Portable.exe"
+      "artifactName": "VitalPulse-Portable.exe",
+      "unpackDirName": true
     },
     "mac": {
       "category": "public.app-category.healthcare-fitness",

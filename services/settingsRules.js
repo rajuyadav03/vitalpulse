@@ -29,7 +29,6 @@ const DEFAULTS = {
     theme: 'system',
     scene: 'auto',          // 'auto' follows the time of day
     motion: true,           // moving sky and water
-    startAtLogin: false,
     checkUpdates: true,
     aiModel: 'gemini-3.5-flash-lite',
 };
@@ -69,7 +68,6 @@ const RULES = {
     theme: oneOf('system', 'light', 'dark'),
     scene: oneOf('auto', 'dawn', 'day', 'dusk', 'night'),
     motion: yesNo,
-    startAtLogin: yesNo,
     checkUpdates: yesNo,
     aiModel: (value) => (typeof value === 'string' && /^[a-z0-9][a-z0-9.-]{2,60}$/.test(value.trim()) ? value.trim() : undefined),
 };

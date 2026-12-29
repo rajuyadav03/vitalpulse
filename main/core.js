@@ -16,6 +16,7 @@ const insights = require('../services/insights');
 const { pickMoves, stepsFor } = require('../services/moves');
 const { createBusyWatch } = require('./busy');
 const { createUpdates } = require('./updates');
+const login = require('./login');
 const windows = require('./windows');
 
 const SAVE_EVERY = 30000;
@@ -24,8 +25,6 @@ const BREATHE_SECONDS = 60;
 const WELL_DONE = 1900;       // how long the break screen says "well done" before it closes
 const CHECK_IN_HEIGHT = 218;
 const SETTLE_IN = 30 * 60000; // the evening question never comes right after the start
-
-const canStartAtLogin = () => app.isPackaged && process.platform !== 'linux';
 
 /**
  * @param {Function} onChange - something changed, for the icon near the clock
@@ -365,13 +364,6 @@ function createCore({ onChange, wakeWindow }) {
     function applySettings() {
         engine.updateSettings(settings);
         nativeTheme.themeSource = settings.theme;
-        if (canStartAtLogin()) {
-            app.setLoginItemSettings({
-                openAtLogin: settings.startAtLogin,
-                path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
-                args: ['--hidden'],
-            });
-        }
         loadReminders();
     }
 
@@ -413,7 +405,6 @@ function createCore({ onChange, wakeWindow }) {
         changed,
         setApiKey,
         hasApiKey: async () => Boolean(await getApiKey()),
-        canStartAtLogin,
 
         needsWindow,
         setWindow(win) { mainWindow = win; },
@@ -437,11 +428,14 @@ function createCore({ onChange, wakeWindow }) {
             for (const win of [breakWindow, hintWindow, miniWindow]) closeWindow(win);
         },
 
-        getSettings: () => ({ ...settings, canStartAtLogin: canStartAtLogin(), canSeeCalls: busy.supported }),
+        getSettings: () => ({ ...settings, startAtLogin: login.isOn(), canStartAtLogin: login.isPossible(), canSeeCalls: busy.supported }),
         saveSettings(patch) {
             settings = db.saveSettings(patch);
             applySettings();
             changed();
+        },
+        startAtLogin(on) {
+            try { login.set(on); } finally { changed(); }
         },
 
         /** First start: the answer to one question becomes the settings. */
@@ -505,10 +499,9 @@ function createCore({ onChange, wakeWindow }) {
             for (const win of [breakWindow, hintWindow, miniWindow]) closeWindow(win);
             unsaved = null;
             sessionKey = null;
-            settings = { ...db.getSettings(), startAtLogin: false };
-            applySettings();
+            login.set(false);
             db.deleteAllData();
-            app.relaunch();
+            app.relaunch({ execPath: login.FILE, args: process.argv.slice(1).filter((arg) => arg !== '--hidden') });
             app.exit(0);
         },
     };

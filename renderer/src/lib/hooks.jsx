@@ -11,21 +11,33 @@ const seen = new Map();
 /**
  * Loads data, and loads it again when something saved has changed.
  * With a `name` the last answer is kept, so a page that opens again is there at once.
+ * If there is nothing to show because of an error, main.jsx shows the error. An empty window helps nobody.
  */
 export function useData(load, deps = [], name = null) {
     const [data, setData] = useState(() => seen.get(name) ?? null);
+    const [error, setError] = useState(null);
     const latest = useRef(load);
     latest.current = load;
 
     useEffect(() => {
         let open = true;
-        const run = () => latest.current().then((value) => { if (name) seen.set(name, value); if (open) setData(value); }).catch((err) => console.error(err));
+        const run = async () => {
+            try {
+                const value = await latest.current();
+                if (name) seen.set(name, value);
+                if (open) setData(value);
+            } catch (err) {
+                console.error(err);
+                if (open) setError(err);
+            }
+        };
         run();
         const stop = api.onChanged(run);
         return () => { open = false; stop(); };
     // The caller lists what the request depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, deps);
+    if (error && data === null) throw error;
     return data;
 }
 

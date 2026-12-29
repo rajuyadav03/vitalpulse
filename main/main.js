@@ -98,6 +98,7 @@ function start() {
     const { createCore } = require('./core');
     const { registerIpc } = require('./ipc');
     const { createTray } = require('./tray');
+    const { openedAtLogin } = require('./login');
 
     app.setAppUserModelId('com.vitalpulse.app');
     if (process.platform !== 'darwin' && process.env.NODE_ENV !== 'development') Menu.setApplicationMenu(null);
@@ -114,7 +115,7 @@ function start() {
     registerIpc(core, { quitting: quit, open: openWindow });
     nativeTheme.themeSource = db.getSettings().theme;
 
-    if (!process.argv.includes('--hidden')) createWindow();
+    if (!openedAtLogin()) createWindow();
     core.start();
     tray = createTray({ core, open: openWindow, quit });
 }

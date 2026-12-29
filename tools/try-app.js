@@ -3,8 +3,8 @@
  *
  *   npm run try      tries the app that "npm run build" left in dist/
  *
- * GitHub does more before anything is published. It takes the files that people download and installs
- * them. On Windows it also updates the last release and uninstalls the app at the end.
+ * GitHub does more before anything is published. It takes the files that people download and uses
+ * them like a person would. On Windows it also updates the last release and uninstalls the app.
  * That changes the computer, so it never happens at home.
  */
 
@@ -17,14 +17,17 @@ const { version } = require('../package.json');
 const DIST = path.join(__dirname, '..', 'dist');
 const LAST_RELEASE = path.join(__dirname, '..', 'last');
 const PORT = 9341;
-const PATIENCE = 90; // seconds; the computers at GitHub are slow
+const PATIENCE = 90;  // seconds for one page; the computers at GitHub are slow
+const LONGEST = 20;   // minutes for everything
 const AT_GITHUB = Boolean(process.env.CI);
 const WINDOWS = process.platform === 'win32';
-const LOGIN_LIST = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const MAC = process.platform === 'darwin';
+const FIRST_PAGE = 'Everything stays on this computer';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'vitalpulse-try-'));
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const run = (program, ...options) => execFileSync(program, options, { encoding: 'utf8' });
+const attempt = (work) => { try { return work(); } catch { return ''; } };
 
 const results = [];
 function check(name, good, more = '') {
@@ -43,7 +46,13 @@ function start(program, data, ...more) {
         app.on('error', (err) => { console.error(err.message); state.running = false; resolve(); });
         app.on('exit', () => { state.running = false; resolve(); });
     });
-    state.stop = async () => { app.kill(); await state.over; await wait(1000); };
+    state.stop = async () => {
+        // The portable version is a program that opens another one. Windows must stop both.
+        if (WINDOWS) attempt(() => run('taskkill', '/PID', String(app.pid), '/T', '/F'));
+        else app.kill();
+        await state.over;
+        await wait(1000);
+    };
     return state;
 }
 
@@ -56,6 +65,7 @@ async function ask(code) {
     try {
         return await new Promise((resolve, reject) => {
             socket.onerror = () => reject(new Error('The page did not answer.'));
+            socket.onclose = () => reject(new Error('The page was closed.'));
             socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: code, awaitPromise: true, returnByValue: true } }));
             socket.onmessage = ({ data }) => {
                 const { result, exceptionDetails } = JSON.parse(data).result || {};
@@ -67,66 +77,82 @@ async function ask(code) {
     }
 }
 
-/** Waits until the page shows these words. Gives back the text of the page. */
-async function read(app, words) {
+/** Waits until the page shows these words. */
+async function shows(name, app, words) {
     let text = '';
     for (let second = 0; second < PATIENCE && app.running && !text.includes(words); second++) {
         await wait(1000);
         text = await ask('document.body.innerText').catch(() => '') || '';
     }
-    return text;
+    check(name, text.includes(words), `It says: ${text.slice(0, 300)}`);
 }
 
 /* ─────────── What people download ─────────── */
 
 const setup = () => run(path.join(DIST, 'VitalPulse-Setup.exe'), '/S'); // /S: without a window
-const INSTALLED = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'vitalpulse');
-
-/** Which apps open with Windows? */
-function loginList() {
-    try { return run('reg', 'query', LOGIN_LIST); } catch { return ''; }
-}
-const opensAtLogin = () => /VitalPulse\.exe.*--hidden/i.test(loginList());
+const INSTALLED = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'vitalpulse', 'VitalPulse.exe');
 
 /** Drags the app out of the disk image. */
 function fromDiskImage(arch) {
     const disk = path.join(folder, `disk-${arch}`);
-    const app = path.join(folder, `VitalPulse-${arch}.app`);
+    const app = '/Applications/VitalPulse.app';
+    fs.rmSync(app, { recursive: true, force: true });
     run('hdiutil', 'attach', '-nobrowse', '-mountpoint', disk, path.join(DIST, `VitalPulse-Mac-${arch}.dmg`));
     run('cp', '-R', path.join(disk, 'VitalPulse.app'), app);
     run('hdiutil', 'detach', disk);
     return path.join(app, 'Contents', 'MacOS', 'VitalPulse');
 }
 
-/** The programs to try. */
-function programs() {
+/** The programs to try, each one ready to open. */
+function* programs() {
     if (!AT_GITHUB) {
-        return [path.join(DIST, ...{
+        yield path.join(DIST, ...{
             win32: ['win-unpacked', 'VitalPulse.exe'],
             darwin: [process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'VitalPulse.app', 'Contents', 'MacOS', 'VitalPulse'],
             linux: ['linux-unpacked', 'vitalpulse'],
-        }[process.platform])];
-    }
-    if (process.platform === 'darwin') return ['arm64', 'x64'].map(fromDiskImage);
-    if (process.platform === 'linux') {
+        }[process.platform]);
+    } else if (WINDOWS) {
+        yield path.join(DIST, 'VitalPulse-Portable.exe');
+        for (const file of fs.existsSync(LAST_RELEASE) ? fs.readdirSync(LAST_RELEASE) : []) {
+            console.log('\nFirst the last release:', file);
+            run(path.join(LAST_RELEASE, file), '/S');
+        }
+        setup();
+        yield INSTALLED;
+    } else if (MAC) {
+        yield fromDiskImage('arm64');
+        yield fromDiskImage('x64');
+    } else {
         const file = path.join(DIST, 'VitalPulse-Linux.AppImage');
         fs.chmodSync(file, 0o755);
-        return [file];
+        yield file;
     }
-    for (const file of fs.existsSync(LAST_RELEASE) ? fs.readdirSync(LAST_RELEASE) : []) {
-        console.log('First the last release:', file);
-        run(path.join(LAST_RELEASE, file), '/S');
-    }
-    setup();
-    return [path.join(INSTALLED, 'VitalPulse.exe')];
 }
 
 /* ─────────── The checks ─────────── */
 
-/** Things that change the computer: the setup, the clipboard, and an update while the app is open. */
-async function tryMore(app) {
+const CURRENT = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion';
+const LOGIN_LIST = `${CURRENT}\\Run`;
+const LOGIN_SWITCHES = `${CURRENT}\\Explorer\\StartupApproved\\Run`; // what people turn on and off in Windows itself
+const TURNED_OFF = '030000000000000000000000';
+const loginList = () => attempt(() => run('reg', 'query', LOGIN_LIST));
+const opensAtLogin = (program) => loginList().split('\n').some((line) => line.includes(path.basename(program)) && line.includes('--hidden'));
+const loginSwitch = () => ask('window.api.settings.get().then(({ startAtLogin }) => startAtLogin)');
+
+async function tryDelete(app) {
+    await ask('window.api.data.deleteAll("DELETE")').catch(() => null);
+    await app.over;
+    await shows('Without its data the app opens again as new', { running: true }, FIRST_PAGE);
+    await ask('window.api.app.quit()').catch(() => null);
+    while (await openPages().catch(() => null)) await wait(500);
+    await wait(2000);
+}
+
+/** The setup, the clipboard and the login list. */
+async function trySetup(app, program) {
+    await shows('It opens again', app, FIRST_PAGE);
     await ask('document.querySelector(".setup .button.primary").click()').catch(() => null);
-    check('One click finishes the setup', (await read(app, 'You are ready')).includes('You are ready'));
+    await shows('One click finishes the setup', app, 'You are ready');
 
     const copied = await ask(`(() => {
         const picture = Object.assign(document.createElement('canvas'), { width: 40, height: 30 });
@@ -134,16 +160,26 @@ async function tryMore(app) {
         return window.api.insights.copyPicture(picture.toDataURL('image/png')).then(() => 'copied', (err) => err.message);
     })()`);
     check('A picture can be copied', copied === 'copied', copied);
-    if (!WINDOWS) return;
-    const width = run('powershell', '-NoProfile', '-Sta', '-Command', '(Get-Clipboard -Format Image).Width').trim();
-    check('The copied picture can be pasted', width === '40', `Its width is "${width}".`);
+    if (MAC) {
+        const answer = await ask('window.api.settings.startAtLogin(true).then(() => "on", (err) => err.message)');
+        console.log('     Open at login:', answer);
+        check('The switch shows what the Mac does', await loginSwitch() === (answer === 'on'));
+    }
+    if (WINDOWS) {
+        const width = run('powershell', '-NoProfile', '-Sta', '-Command', '(Get-Clipboard -Format Image).Width').trim();
+        check('The copied picture can be pasted', width === '40', `Its width is "${width}".`);
+        check('Windows opens it at login, near the clock', opensAtLogin(program) && await loginSwitch() === true, loginList());
+        run('reg', 'add', LOGIN_SWITCHES, '/v', 'com.vitalpulse.app', '/t', 'REG_BINARY', '/d', TURNED_OFF, '/f');
+        check('Turned off in Windows, it is also off in the app', await loginSwitch() === false);
+    }
+}
 
-    check('Windows opens it at login, near the clock', opensAtLogin(), loginList());
+async function tryUpdate(app) {
     check('The app is still running', app.running);
     setup();
     await wait(1000);
     check('An update closes the open app', !app.running);
-    check('An update keeps it on the login list', opensAtLogin(), loginList());
+    check('An update keeps the login list', opensAtLogin(INSTALLED), loginList());
 }
 
 async function tryApp(program) {
@@ -151,28 +187,41 @@ async function tryApp(program) {
     const data = fs.mkdtempSync(path.join(folder, 'data-'));
 
     let app = start(program, data);
-    const first = await read(app, 'Everything stays on this computer');
-    check('The first page is there', first.includes('Everything stays on this computer'), `It says: ${first.slice(0, 300)}`);
+    await shows('The first page is there', app, FIRST_PAGE);
     const said = await ask('window.api.app.info().then((info) => info.version)').catch((err) => err.message);
     check(`It is version ${version}`, said === version, said);
     check('The database was made', fs.existsSync(path.join(data, 'vitalpulse.db')));
-    if (AT_GITHUB) await tryMore(app);
-    else check('The app is still running', app.running);
+    if (AT_GITHUB) {
+        await tryDelete(app);
+        app = start(program, data);
+        await trySetup(app, program);
+        if (program === INSTALLED) await tryUpdate(app);
+    }
+    check('It did not stop by itself', app.running || program === INSTALLED);
     await app.stop();
 
     app = start(program, data, '--hidden');
-    await wait(6000);
+    while (app.running && !await openPages().catch(() => null)) await wait(500);
+    await wait(5000);
     const pages = await openPages().catch((err) => [err.message]);
     check('Opened at login, it needs no window', app.running && pages.length === 0, JSON.stringify(pages));
+    if (AT_GITHUB && WINDOWS) check('It does not turn itself on again', run('reg', 'query', LOGIN_SWITCHES).includes(TURNED_OFF));
+
+    // People open it again when they do not see it.
+    const second = start(program, data, '--remote-debugging-port=0');
+    await shows('Opened again, it shows its window', app, AT_GITHUB ? 'You are ready' : FIRST_PAGE);
+    await Promise.race([second.over, wait(30000)]);
+    check('It never runs twice', !second.running && app.running);
     await app.stop();
 }
 
 async function tryUninstall() {
-    run(path.join(INSTALLED, 'Uninstall VitalPulse.exe'), '/S');
+    const home = path.dirname(INSTALLED);
+    run(path.join(home, 'Uninstall VitalPulse.exe'), '/S');
     // The uninstaller answers at once and does its work after that.
-    for (let second = 0; second < 40 && (fs.existsSync(INSTALLED) || opensAtLogin()); second++) await wait(1000);
-    check('Uninstalling removes the program', !fs.existsSync(INSTALLED), fs.existsSync(INSTALLED) ? fs.readdirSync(INSTALLED).join(', ') : '');
-    check('Uninstalling takes it off the login list', !opensAtLogin(), loginList());
+    for (let second = 0; second < 40 && (fs.existsSync(home) || opensAtLogin(INSTALLED)); second++) await wait(1000);
+    check('Uninstalling removes the program', !fs.existsSync(home), attempt(() => fs.readdirSync(home).join(', ')));
+    check('Uninstalling takes it off the login list', !opensAtLogin(INSTALLED), loginList());
 }
 
 async function main() {
@@ -180,10 +229,13 @@ async function main() {
     if (AT_GITHUB && WINDOWS) await tryUninstall();
 }
 
+setTimeout(() => { console.error('This took too long.'); process.exit(1); }, LONGEST * 60000).unref();
+
 main().catch((err) => {
     console.error(err);
     results.push(false);
 }).finally(() => {
-    try { fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* still in use: the system cleans it up */ }
+    // A file that is still in use stays, and the system cleans it up.
+    attempt(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }));
     process.exit(results.length && results.every(Boolean) ? 0 : 1);
 });
