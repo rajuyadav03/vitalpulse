@@ -6,6 +6,7 @@
 
 const EVERY = 1000 / 30;
 const EARLY = 8;      // so much too early is fine: the screen decides the exact moment
+const WAKE = 18;      // stop sleeping so long before the next picture, because timers can ring some milliseconds late
 const jobs = new Map();
 let running = false;
 let last = 0;
@@ -21,8 +22,7 @@ function frame(time) {
     try {
         for (const [job, { restful }] of [...jobs]) if (!(restful && resting)) job(time);
     } finally {
-        // Sleep until just before the next picture is needed.
-        setTimeout(() => requestAnimationFrame(frame), Math.max(0, EVERY - 10 - (performance.now() - time)));
+        setTimeout(() => requestAnimationFrame(frame), Math.max(0, EVERY - WAKE - (performance.now() - time)));
     }
 }
 

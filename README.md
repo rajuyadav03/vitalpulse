@@ -50,7 +50,7 @@
 - **Water, movement, workouts and sleep** in one click. Goals for today, your own reminders, and a simple daily plan.
 - **Insights:** a short review of every week, a 12-week history, and a picture of your week to share.
 - **A living mountain lake** that follows the time of day, with northern lights at night. Prefer it calm? Turn off **Moving pictures**.
-- **Light on your computer.** A few minutes after you close the window, VitalPulse needs about 150 MB of memory and less than 1% of one processor core.
+- **Light on your computer.** Near the clock, without a window, VitalPulse needs less than 150 MB of memory and less than 1% of one processor core.
 - **Optional AI.** With your own Google Gemini key, AI can write the plan and the weekly review. Everything else works without it.
 
 ## Privacy
@@ -78,7 +78,6 @@ git clone https://github.com/rajuyadav03/vitalpulse.git
 cd vitalpulse
 npm install
 npm install --prefix renderer
-npm run rebuild     # gets the database module for Electron
 npm start
 ```
 
@@ -87,7 +86,7 @@ npm start
 | `npm start` | Runs the app with live reload |
 | `npm test` | Runs the tests |
 | `npm run build` | Makes the installer in `dist/` |
-| `npm run try` | Starts the finished app from `dist/` like a new user and checks that it works |
+| `npm run try` | Opens the finished app from `dist/` like a new user and checks that it works |
 
 To try things without touching your own data, set `VITALPULSE_DATA_DIR` to another folder before `npm start`.
 
@@ -120,7 +119,7 @@ Choices worth knowing:
 - **All moving pictures share one clock** and draw 30 times a second, less when you work in another window, and not at all when the window is hidden.
 - **AI answers are not trusted.** They use a JSON schema, are checked again in code, and a failed call shows the reason and keeps your old plan.
 - **Pages are locked down.** They run in a sandbox, can load only the app's own files, and can call only the functions in `preload.js`.
-- **No release without a real start.** GitHub opens the finished app on Windows, Mac and Linux like a new user. If it does not work, nothing is published.
+- **No release without a real start.** GitHub installs and opens the downloads on Windows, Mac and Linux like a new user. On Windows it also updates the last release and uninstalls. If something does not work, nothing is published.
 
 ## License
 

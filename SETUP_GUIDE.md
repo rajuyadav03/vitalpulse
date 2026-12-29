@@ -10,6 +10,8 @@
 | Mac with Intel chip | [VitalPulse-Mac-x64.dmg](https://github.com/rajuyadav03/vitalpulse/releases/latest/download/VitalPulse-Mac-x64.dmg) | The same. |
 | Linux | [VitalPulse-Linux.AppImage](https://github.com/rajuyadav03/vitalpulse/releases/latest/download/VitalPulse-Linux.AppImage) | `chmod +x VitalPulse-Linux.AppImage`, then open it. |
 
+A Mac needs macOS 13 or newer.
+
 ### "Windows protected your PC"
 
 This blue window appears because VitalPulse has no paid certificate. Choose **More info**, then **Run anyway**.
@@ -24,7 +26,7 @@ xattr -cr /Applications/VitalPulse.app
 
 ### Nothing happens on Linux
 
-AppImages need FUSE 2: `sudo apt install libfuse2` (on Ubuntu 24.04 or newer it is called `libfuse2t64`). If it still does not open, try `./VitalPulse-Linux.AppImage --no-sandbox`.
+Start it in a terminal to see the reason: `./VitalPulse-Linux.AppImage`. If it says something about FUSE, `./VitalPulse-Linux.AppImage --appimage-extract-and-run` works without it.
 
 ## First start
 
@@ -70,5 +72,3 @@ VitalPulse asks GitHub once a day if there is a newer version and then shows an 
 | No breaks appear | Look at the Today page. It says if breaks are paused, off, or waiting for a call or for focus to end. |
 | The app does not open | It may already be running near the clock. |
 | The computer is slow or the fan is loud | Turn off **Moving pictures** in **Settings → Look**. |
-| `npm start` shows a module version error | Run `npm run rebuild`. |
-| `npm run build` on Windows says "Cannot create symbolic link" | Turn on Developer Mode in Windows settings, or run the terminal as administrator. |

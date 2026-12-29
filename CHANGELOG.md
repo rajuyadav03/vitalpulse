@@ -27,6 +27,7 @@ VitalPulse is completely new. It is easier to start, much nicer to look at, and 
 - A living mountain lake that follows the time of day, with northern lights at night.
 - Light and dark colours. If you prefer it calm, one switch stops everything that moves.
 
-**Private**
+**Private and safe**
 - No account and no tracking. Your data stays in one file on your computer.
+- It runs on the current version of Electron, with all its security fixes. A Mac needs macOS 13 or newer.
 - Data from version 1 is upgraded by itself, and a copy is kept.

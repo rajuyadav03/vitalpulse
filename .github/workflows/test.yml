@@ -26,7 +26,6 @@ jobs:
             package-lock.json
             renderer/package-lock.json
       - run: npm ci
-      - run: npm run rebuild
       - run: npm test
       - run: cd renderer && npm ci
       - run: npm run build:renderer

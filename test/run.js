@@ -1,5 +1,5 @@
 /**
- * Runs the tests with Electron's own Node, because better-sqlite3 is built for Electron.
+ * Runs the tests with Electron's own Node, the same one that the app uses.
  */
 const { spawnSync } = require('child_process');
 const fs = require('fs');

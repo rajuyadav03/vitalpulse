@@ -3,7 +3,7 @@
  * Each value from a page is checked here before it is used.
  */
 
-const { app, ipcMain, dialog, shell, BrowserWindow, clipboard, nativeImage } = require('electron');
+const { app, ipcMain, dialog, shell, BrowserWindow, clipboard, ClipboardItem } = require('electron');
 const fs = require('fs');
 const { isTime, dayKey, addDays } = require('../services/dates');
 const { cleanPlan } = require('../services/plan');
@@ -46,10 +46,11 @@ const HURTS = ['eyes', 'head', 'neck', 'shoulders', 'back', 'wrists'];
 const areasOf = (value) => cleanSettings({ areas: value }).areas || [];
 
 const MAX_PICTURE = 16 * 1024 * 1024;
+const PNG = 'data:image/png;base64,';
 /** A picture made by the page itself. Anything else is refused. */
 const picture = (value) => {
-    if (typeof value !== 'string' || value.length > MAX_PICTURE || !value.startsWith('data:image/png;base64,')) throw new Error('The picture could not be made.');
-    return value;
+    if (typeof value !== 'string' || value.length > MAX_PICTURE || !value.startsWith(PNG)) throw new Error('The picture could not be made.');
+    return Buffer.from(value.slice(PNG.length), 'base64');
 };
 const TARGET_LIMITS = { water: [1, 30], exercise: [1, 5], stretch: [1, 30], sleep: [4, 12] };
 
@@ -98,7 +99,7 @@ function registerIpc(core, { quitting, open }) {
         saveProfile({ wake_time: '07:00', sleep_time: '23:00', work_type: 'desk', goal: 'stay_healthy', workout_level: 'beginner' });
         core.finishSetup({ ...quickSetup(areasOf(areas)).settings, startAtLogin: startAtLogin === true });
     });
-    handle('settings:get', () => core.getSettings());
+    handle('settings:get', async () => ({ ...core.getSettings(), hasKey: await core.hasApiKey() }));
     handle('settings:save', (patch) => core.saveSettings(patch));
     handle('settings:setKey', (key) => core.setApiKey(typeof key === 'string' ? key.trim().slice(0, 200) : ''));
 
@@ -170,8 +171,8 @@ function registerIpc(core, { quitting, open }) {
     handle('insights:get', (offset) => core.getInsights(week(offset)));
     handle('insights:review', (offset) => core.reviewWithAi(week(offset)));
     handle('insights:copy', (summary) => clipboard.writeText(text(summary, 2000)));
-    handle('insights:copyPicture', (image) => clipboard.writeImage(nativeImage.createFromDataURL(picture(image))));
-    handleWindow('insights:savePicture', (win, image) => save(win, 'my-week.png', 'png', () => Buffer.from(picture(image).split(',')[1], 'base64')));
+    handle('insights:copyPicture', (image) => clipboard.write([new ClipboardItem({ 'image/png': new Blob([picture(image)], { type: 'image/png' }) })]));
+    handleWindow('insights:savePicture', (win, image) => save(win, 'my-week.png', 'png', () => picture(image)));
 
     /* Your data */
     const save = async (win, name, extension, content) => {

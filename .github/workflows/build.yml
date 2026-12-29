@@ -13,6 +13,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false # one bad system must not hide how the others do
       matrix:
         include:
           - { os: windows-latest, platform: win }
@@ -32,8 +33,14 @@ jobs:
       - run: npm ci --prefix renderer
       - run: npm run build:renderer
       - run: npx electron-builder --${{ matrix.platform }} --publish never
-      # Nothing is published if the finished app does not start.
-      - name: Try the finished app
+      # On Windows the new version is also installed over the last release, like a real update.
+      - name: Get the last release
+        if: matrix.platform == 'win'
+        run: gh release download --pattern "*Setup.exe" --dir last
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # Nothing is published if the files do not work.
+      - name: Try the files that people download
         run: ${{ matrix.platform == 'linux' && 'xvfb-run -a' || '' }} node tools/try-app.js
       - uses: actions/upload-artifact@v7
         with:

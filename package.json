@@ -11,7 +11,6 @@
     "dev:renderer": "cd renderer && npm run dev",
     "build:renderer": "cd renderer && npm run build",
     "build": "npm run build:renderer && electron-builder",
-    "rebuild": "npx @electron/rebuild -f -w better-sqlite3",
     "test": "node test/run.js",
     "try": "node tools/try-app.js"
   },
@@ -27,8 +26,13 @@
       "assets/**/*",
       "!assets/icon-mac.png",
       "renderer/dist/**/*",
-      "!node_modules/better-sqlite3/{deps,src}/**/*"
+      "!node_modules/better-sqlite3/{deps,src}/**/*",
+      "!node_modules/better-sqlite3/prebuilds/!(${platform}-${arch}).node"
     ],
+    "npmRebuild": false,
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
     "asarUnpack": "**/*.node",
     "electronLanguages": [
       "en-US",
@@ -43,7 +47,8 @@
       "icon": "assets/icon.ico"
     },
     "nsis": {
-      "artifactName": "VitalPulse-Setup.exe"
+      "artifactName": "VitalPulse-Setup.exe",
+      "include": "tools/installer.nsh"
     },
     "portable": {
       "artifactName": "VitalPulse-Portable.exe"
@@ -69,16 +74,15 @@
     }
   },
   "dependencies": {
-    "better-sqlite3": "^9.6.0",
+    "better-sqlite3": "^13.2.0",
     "dotenv": "^16.4.7"
   },
   "devDependencies": {
-    "@electron/rebuild": "^3.6.1",
-    "concurrently": "^8.2.2",
-    "cross-env": "^7.0.3",
-    "electron": "^28.3.3",
-    "electron-builder": "^24.13.3",
-    "wait-on": "^7.2.0"
+    "concurrently": "^10.1.0",
+    "cross-env": "^10.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "wait-on": "^9.5.1"
   },
   "optionalDependencies": {
     "koffi": "^3.6.0"

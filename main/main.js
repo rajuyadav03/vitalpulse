@@ -2,7 +2,7 @@
  * main.js — Starts the app. Closing the window keeps VitalPulse running near the clock.
  */
 
-const { app, dialog, Menu, nativeTheme } = require('electron');
+const { app, BrowserWindow, dialog, Menu, nativeTheme, WebContentsView } = require('electron');
 const path = require('path');
 
 // For development and tests: use another data folder, so your real data is not touched.
@@ -15,11 +15,13 @@ process.on('uncaughtException', (err) => console.error('Unexpected error:', err)
 process.on('unhandledRejection', (reason) => console.error('Unexpected error:', reason));
 
 const REST_AFTER = 5 * 60000; // a closed window gives its memory back after this time
+const TIDY_AFTER = 20000;     // the last window is gone for this time: tidy up
 
 let mainWindow = null;
 let tray = null;
 let core = null;
 let restTimer = null;
+let tidyTimer = null;
 let isQuitting = false;
 
 function createWindow({ hidden = false } = {}) {
@@ -66,6 +68,26 @@ function restSoon() {
     }, REST_AFTER);
 }
 
+/**
+ * The graphics part of the app keeps the pictures of closed windows, often more than 100 MB.
+ * It forgets them when it hears that memory is short. Only a page can send this signal,
+ * so there is one for a moment, without a window.
+ */
+function tidySoon() {
+    clearTimeout(tidyTimer);
+    tidyTimer = setTimeout(async () => {
+        if (isQuitting || BrowserWindow.getAllWindows().length) return;
+        const { webContents } = new WebContentsView();
+        try {
+            webContents.debugger.attach();
+            await webContents.debugger.sendCommand('Memory.simulatePressureNotification', { level: 'critical' });
+        } catch (err) {
+            console.error('Could not tidy up:', err.message); // the app only needs more memory then
+        }
+        webContents.close();
+    }, TIDY_AFTER);
+}
+
 function quit() {
     isQuitting = true;
     app.quit();
@@ -102,7 +124,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
     app.on('second-instance', openWindow);
     app.on('activate', openWindow);
-    app.on('window-all-closed', () => { /* keep running near the clock */ });
+    app.on('window-all-closed', tidySoon); // and keep running near the clock
     app.on('before-quit', () => { isQuitting = true; });
     app.on('will-quit', () => {
         if (core) core.stop();

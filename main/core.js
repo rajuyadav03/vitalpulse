@@ -220,9 +220,12 @@ function createCore({ onChange, wakeWindow }) {
     /** The app window plays the focus sound, so it must be there, also when nobody sees it. */
     const needsWindow = () => focus.isRunning() && settings.focusSound !== 'off';
 
+    /** Is the app window on the screen? A minimised one still says that it is visible or focused on some systems. */
+    const isOpen = () => Boolean(mainWindow) && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
+
     /** The small timer is there while you focus and look at another window. */
     function updateMini() {
-        if (!focus.session || !settings.miniTimer || (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())) {
+        if (!focus.session || !settings.miniTimer || (isOpen() && mainWindow.isFocused())) {
             if (miniWindow && !miniWindow.isDestroyed()) miniWindow.hide();
             return;
         }
@@ -320,7 +323,7 @@ function createCore({ onChange, wakeWindow }) {
             if (left <= 0 || left > (currentBreak.seconds + 5) * 1000) endBreak(true);
         }
         if (now - lastSave > SAVE_EVERY) saveScreenTime();
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) send(mainWindow, 'live', live());
+        if (isOpen()) send(mainWindow, 'live', live());
     }
 
     function live() {
@@ -330,25 +333,25 @@ function createCore({ onChange, wakeWindow }) {
 
     /* ─────────── AI ─────────── */
 
-    function getApiKey() {
+    async function getApiKey() {
         if (sessionKey) return sessionKey;
         const saved = db.getValue('apiKey');
-        if (saved && safeStorage.isEncryptionAvailable()) {
-            try { return safeStorage.decryptString(Buffer.from(saved, 'base64')); } catch { /* saved on another computer */ }
+        if (saved && await safeStorage.isAsyncEncryptionAvailable()) {
+            try { return (await safeStorage.decryptStringAsync(Buffer.from(saved, 'base64'))).result; } catch { /* saved on another computer */ }
         }
         return process.env.GEMINI_API_KEY || '';
     }
 
-    function setApiKey(key) {
+    async function setApiKey(key) {
         sessionKey = null;
         if (!key) db.setValue('apiKey', null);
-        else if (safeStorage.isEncryptionAvailable()) db.setValue('apiKey', safeStorage.encryptString(key).toString('base64'));
+        else if (await safeStorage.isAsyncEncryptionAvailable()) db.setValue('apiKey', (await safeStorage.encryptStringAsync(key)).toString('base64'));
         else sessionKey = key;
         return { saved: !sessionKey };
     }
 
     async function askAi(work) {
-        const key = getApiKey();
+        const key = await getApiKey();
         if (!key) return { ok: false, error: 'Add your Gemini key in Settings first.' };
         try {
             return { ok: true, result: await work({ key, model: settings.aiModel, fetch: (url, options) => net.fetch(url, options) }) };
@@ -409,6 +412,7 @@ function createCore({ onChange, wakeWindow }) {
         endBreak,
         changed,
         setApiKey,
+        hasApiKey: async () => Boolean(await getApiKey()),
         canStartAtLogin,
 
         needsWindow,
@@ -433,7 +437,7 @@ function createCore({ onChange, wakeWindow }) {
             for (const win of [breakWindow, hintWindow, miniWindow]) closeWindow(win);
         },
 
-        getSettings: () => ({ ...settings, hasKey: Boolean(getApiKey()), canStartAtLogin: canStartAtLogin(), canSeeCalls: busy.supported }),
+        getSettings: () => ({ ...settings, canStartAtLogin: canStartAtLogin(), canSeeCalls: busy.supported }),
         saveSettings(patch) {
             settings = db.saveSettings(patch);
             applySettings();
