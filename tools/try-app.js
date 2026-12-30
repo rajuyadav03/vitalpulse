@@ -92,11 +92,12 @@ async function shows(name, app, words) {
 const setup = () => run(path.join(DIST, 'VitalPulse-Setup.exe'), '/S'); // /S: without a window
 const INSTALLED = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'vitalpulse', 'VitalPulse.exe');
 
-/** The installer of version 1 sometimes stops with an error and works the next time. */
-function installOld(file) {
-    for (let time = 1; time <= 4; time++) {
+/** The installer of version 1 crashes about every second time, by itself. Then it works a moment later. */
+async function installOld(file) {
+    for (let time = 1; time <= 20; time++) {
         console.log(`\nFirst the last release, time ${time}: ${file}`);
         if (attempt(() => { run(file, '/S'); return 'done'; })) return;
+        await wait(2000);
     }
     throw new Error('The last release could not be installed.');
 }
@@ -113,7 +114,7 @@ function fromDiskImage(arch) {
 }
 
 /** The programs to try, each one ready to open. */
-function* programs() {
+async function* programs() {
     if (!AT_GITHUB) {
         yield path.join(DIST, ...{
             win32: ['win-unpacked', 'VitalPulse.exe'],
@@ -122,7 +123,7 @@ function* programs() {
         }[process.platform]);
     } else if (WINDOWS) {
         yield path.join(DIST, 'VitalPulse-Portable.exe');
-        for (const file of fs.existsSync(LAST_RELEASE) ? fs.readdirSync(LAST_RELEASE) : []) installOld(path.join(LAST_RELEASE, file));
+        for (const file of fs.existsSync(LAST_RELEASE) ? fs.readdirSync(LAST_RELEASE) : []) await installOld(path.join(LAST_RELEASE, file));
         setup();
         yield INSTALLED;
     } else if (MAC) {
@@ -248,7 +249,7 @@ async function tryUninstall() {
 }
 
 async function main() {
-    for (const program of programs()) await tryApp(program);
+    for await (const program of programs()) await tryApp(program);
     if (AT_GITHUB && WINDOWS) await tryUninstall();
 }
 

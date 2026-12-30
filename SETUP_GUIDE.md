@@ -55,6 +55,8 @@ Google retires old models from time to time. If the app says that a model is no 
 
 VitalPulse asks GitHub once a day if there is a newer version and then shows an **Update** button. It opens the download page. Install the new version over the old one, your data stays. You can turn this off in **Settings → App and data**.
 
+Only if you installed version 1 for *all users* of a Windows computer: uninstall it first. Your data stays then too.
+
 ## Where your data is
 
 | System | Folder |
