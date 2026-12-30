@@ -59,8 +59,8 @@
 
 html, body, #root { height: 100%; overflow: hidden; }
 
+/* No background here: each window has its own colour from the first moment, see main/windows.js. */
 body {
-  background: var(--bg);
   color: var(--text);
   font: 400 15px/1.5 'Instrument Sans Variable', 'Segoe UI', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;

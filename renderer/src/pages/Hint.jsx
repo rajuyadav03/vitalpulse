@@ -1,8 +1,5 @@
-import { useEffect } from 'react';
-
 /** One line at the top of the screen for a few seconds. You do not need to click anything. */
 export default function Hint({ kind }) {
-    useEffect(() => { document.documentElement.classList.add('see-through'); }, []);
     return (
         <div className="hint-pill" role="status">
             {kind === 'blink' ? (
